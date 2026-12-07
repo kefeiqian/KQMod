@@ -111,6 +111,7 @@ pub struct KqModSettings {
 
     // === 4. 寻路、传送点与任务指引 ===
     pub entrances_mode: EntrancesMode,
+    pub highlight_upstairs_entrances: bool,
     pub waypoints_mode: WaypointsMode,
     pub mzmod_tomb_symbols: bool,
     pub mzmod_nihlathak_guide: bool,
@@ -238,8 +239,9 @@ impl KqModSettings {
             beam_worldstone_shards: true,
             beam_uber_keys: true,
 
-            // 4. Guides
-            entrances_mode: EntrancesMode::MergedFull,
+            // 4. Guides (down-stairs only by default; up-stairs highlights off)
+            entrances_mode: EntrancesMode::MzMod54,
+            highlight_upstairs_entrances: false,
             waypoints_mode: WaypointsMode::MzMod15,
             mzmod_tomb_symbols: true,
             mzmod_nihlathak_guide: true,
@@ -328,6 +330,8 @@ impl KqModSettings {
         s.jcy_mini_stash_button = true;
         s.jcy_weapon_swap_indicator = true;
         s.jcy_alt_show_items_indicator = true;
+        s.entrances_mode = EntrancesMode::MergedFull;
+        s.highlight_upstairs_entrances = true;
         s
     }
 
@@ -417,6 +421,7 @@ impl KqModSettings {
             beam_uber_keys: false,
 
             entrances_mode: EntrancesMode::Off,
+            highlight_upstairs_entrances: false,
             waypoints_mode: WaypointsMode::Off,
             mzmod_tomb_symbols: false,
             mzmod_nihlathak_guide: false,

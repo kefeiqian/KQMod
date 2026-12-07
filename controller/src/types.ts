@@ -59,6 +59,7 @@ export interface KqModSettings {
 
   // 4. Guides
   entrances_mode: EntrancesMode;
+  highlight_upstairs_entrances: boolean;
   waypoints_mode: WaypointsMode;
   mzmod_tomb_symbols: boolean;
   mzmod_nihlathak_guide: boolean;
@@ -579,15 +580,23 @@ export const FEATURE_CATALOG: FeatureMeta[] = [
     kind: "select",
     key: "entrances_mode",
     category: "guides",
-    title: "地下城出入口指引光柱范围",
-    desc: "在楼梯/洞口处投影长距离方向光柱，快速定位下层入口。",
+    title: "地下城下楼/出入口指引光柱范围",
+    desc: "在楼梯/洞口处投影 MzMod 星光方向光柱，快速定位下层入口。",
     origin: "融合",
     options: [
-      { value: "merged_full", label: "全融合 63 处（MzMod 下楼 + JCY 上楼，推荐）", desc: "覆盖最全，上下楼与野外入口全指引" },
-      { value: "mz_mod54", label: "MzMod 精选 47 处下楼入口", desc: "比 Will 多 A1 洞穴/墓穴、A2 后宫/皇宫等" },
+      { value: "mz_mod54", label: "MzMod 精选下楼入口（默认推荐）", desc: "涵盖所有常用下楼/洞穴/墓穴/后宫/皇宫入口，不含多余上楼" },
+      { value: "merged_full", label: "全融合 63 处（含额外入口）", desc: "MzMod + JCY 全量扩展入口（均统一为 MzMod 光柱风格）" },
       { value: "will37", label: "Will 经典 37 处核心入口", desc: "仅标注最常用刷图下层入口" },
       { value: "off", label: "关闭入口指引", desc: "保持原版无指引" },
     ],
+  },
+  {
+    kind: "bool",
+    key: "highlight_upstairs_entrances",
+    category: "guides",
+    title: "同时高亮“上楼 / 返回上一层”出口（默认关闭）",
+    desc: "默认关闭全部上楼/回城出口高亮，仅指引下楼前进方向；开启后将用 MzMod 光柱高亮所有上楼出口。",
+    origin: "融合",
   },
   {
     kind: "select",

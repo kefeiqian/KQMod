@@ -1869,6 +1869,18 @@ fn build_ui_and_hud(
     Ok(())
 }
 
+fn is_upstairs_roomtile(rel: &str) -> bool {
+    if !rel.starts_with("data/hd/roomtiles/") {
+        return false;
+    }
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    name.contains("_up")
+        || name.contains("to_wilderness")
+        || name.contains("to_town")
+        || name.contains("to_cathedral")
+        || name.contains("to_mesa")
+}
+
 /// Generate the full desired file map in memory for KQMod.mpq
 pub fn build_file_map(
     sources_dir: &Path,
@@ -1930,6 +1942,18 @@ pub fn build_file_map(
             stage_dir_replacing_porory(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut out)?;
             stage_dir_into(&sources_dir.join("mzmod/roomtiles"), &mut out)?;
             needs_jcy_vfx = true;
+        }
+    }
+    if settings.entrances_mode != EntrancesMode::Off && !settings.highlight_upstairs_entrances {
+        out.retain(|rel, _| !is_upstairs_roomtile(rel));
+    } else if settings.highlight_upstairs_entrances && settings.entrances_mode != EntrancesMode::Off {
+        // Ensure all up-stairs roomtiles are included with MzMod starlight guides if explicitly turned ON
+        let mut up_map = BTreeMap::new();
+        stage_dir_replacing_porory(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut up_map)?;
+        for (rel, bytes) in up_map {
+            if is_upstairs_roomtile(&rel) {
+                out.entry(rel).or_insert(bytes);
+            }
         }
     }
     if settings.mzmod_tomb_symbols {
@@ -2376,17 +2400,26 @@ mod tests {
         assert_eq!(tip["fields"]["rect"]["y"], 1356);
         assert_eq!(tip["children"].as_array().unwrap().len(), 6);
 
-        // 1c. All JCY Porory ground contour-ring beacons are converted to MzMod's clean Horadric starlight guides
+        // 1c. Up-stairs highlights are OFF by default; all remaining JCY presets have zero Porory contour rings
         assert!(map.keys().all(|k| !k.contains("porory")));
-        let up_rt = std::str::from_utf8(&map["data/hd/roomtiles/act_3_mephisto_up_l.json"]).unwrap();
-        assert!(!up_rt.contains("porory"));
-        assert!(up_rt.contains("fx_horadric_light.particles"));
+        assert!(map.keys().all(|k| !is_upstairs_roomtile(k)));
+        assert!(!map.contains_key("data/hd/roomtiles/act_3_mephisto_up_l.json"));
+        assert!(!map.contains_key("data/hd/roomtiles/act_1_cave_up.json"));
+        assert!(map.contains_key("data/hd/roomtiles/act_3_mephisto_down_l.json"));
         let border_p = std::str::from_utf8(&map["data/hd/env/preset/act1/outdoors/bord1o.json"]).unwrap();
         assert!(!border_p.contains("porory"));
         assert!(border_p.contains("fx_horadric_light.particles"));
         let shrine_ov = std::str::from_utf8(&map["data/hd/overlays/common/shrine_experience.json"]).unwrap();
         assert!(!shrine_ov.contains("porory"));
         assert!(shrine_ov.contains("fx_horadric_light.particles"));
+
+        // When highlight_upstairs_entrances is turned ON, up-stairs use MzMod's clean Horadric starlight guides
+        let mut s_up = s.clone();
+        s_up.highlight_upstairs_entrances = true;
+        let (map_up, _) = build_file_map(&real_sources_root(), &s_up).unwrap();
+        let up_rt = std::str::from_utf8(&map_up["data/hd/roomtiles/act_3_mephisto_up_l.json"]).unwrap();
+        assert!(!up_rt.contains("porory"));
+        assert!(up_rt.contains("fx_horadric_light.particles"));
 
         // 2. Mini Cube is permanently docked bottom-right: no close (X) button, no floating 4-button bar,
         //    and Knowledge Scroll button sits right above the Transmute button
