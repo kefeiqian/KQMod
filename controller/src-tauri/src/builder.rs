@@ -1,3 +1,4 @@
+use crate::buff_textures::generate_missing_buff_textures;
 use crate::config::{
     ApplyReport, AssassinEyeCareMode, BeamStyle, EntrancesMode, KqModSettings, MiniCubeMode,
     MonsterHealthBarMode, PersistedConfig, WaypointsMode,
@@ -2015,6 +2016,8 @@ pub fn build_file_map(
     if needs_jcy_vfx {
         stage_dir_into(&sources_dir.join("jcy/vfx"), &mut out)?;
     }
+    // Synthesize crisp floating BC3 .texture labels for all enabled Buff overlays missing from JCY
+    generate_missing_buff_textures(settings, &mut out);
     if needs_jcy_porory {
         stage_dir_into(&sources_dir.join("jcy/porory"), &mut out)?;
     }
@@ -2428,5 +2431,25 @@ mod tests {
         assert!(!map.contains_key("data/hd/global/video/logoloop.webm"));
         assert!(!map.contains_key("data/hd/local/video/logoanim.flac"));
         assert!(map.contains_key("data/hd/global/video/blizzardlogos.webm"));
+
+        // 5. All Sorceress/Assassin/Necro/Druid/Warlock Buff indicator textures are generated as valid BC3 D2R .texture files
+        for rel in [
+            "data/hd/vfx2/textures/sorceress/frozen_armor.texture",
+            "data/hd/vfx2/textures/sorceress/shiver_armor.texture",
+            "data/hd/vfx2/textures/sorceress/chilling_armor.texture",
+            "data/hd/vfx2/textures/sorceress/energy_shield.texture",
+            "data/hd/vfx2/textures/sorceress/enchant.texture",
+            "data/hd/vfx2/textures/sorceress/thunder_storm.texture",
+            "data/hd/vfx2/textures/assassin/fade.texture",
+            "data/hd/vfx2/textures/necro/bone_armor.texture",
+            "data/hd/vfx2/textures/druid/cyclone_armor.texture",
+            "data/hd/vfx2/textures/warlock/psychic_ward.texture",
+        ] {
+            let tex = map.get(rel).unwrap_or_else(|| panic!("Missing buff texture: {}", rel));
+            assert_eq!(&tex[0..4], &0x2845_443Cu32.to_le_bytes());
+            assert_eq!(u16::from_le_bytes([tex[4], tex[5]]), 61);
+            // 36 + 7*8 + (65536 + 16384 + 4096 + 1024 + 256 + 64 + 16) = 87468 bytes
+            assert_eq!(tex.len(), 87468);
+        }
     }
 }

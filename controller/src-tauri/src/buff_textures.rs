@@ -1,0 +1,366 @@
+use crate::config::KqModSettings;
+use std::collections::BTreeMap;
+
+/// 5x7 bold uppercase bitmap glyphs for floating D2R Buff indicator textures
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        'C' => [0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111],
+        'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        'G' => [0b01111, 0b10000, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'I' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111],
+        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '+' => [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000],
+        _ => [0; 7],
+    }
+}
+
+fn to_rgb565(r: u8, g: u8, b: u8) -> u16 {
+    (((r as u16) >> 3) << 11) | (((g as u16) >> 2) << 5) | ((b as u16) >> 3)
+}
+
+/// Compress a 4x4 RGBA block into 16-byte BC3 (DXT5) matching D2R's additive-blended buff textures
+fn encode_bc3_block(rgba: &[u8], stride_px: usize, bx: usize, by: usize) -> [u8; 16] {
+    let mut block_out = [0u8; 16];
+    // Alpha block: opaque 255 (JCY buff particles use additive blending where black RGB = transparent)
+    block_out[0] = 255;
+    block_out[1] = 255;
+    block_out[2] = 0x49;
+    block_out[3] = 0x92;
+    block_out[4] = 0x24;
+    block_out[5] = 0x49;
+    block_out[6] = 0x92;
+    block_out[7] = 0x24;
+
+    // Find brightest and darkest pixels in the 4x4 block
+    let mut min_lum = 255u32 * 3;
+    let mut max_lum = 0u32;
+    let mut min_rgb = (0u8, 0u8, 0u8);
+    let mut max_rgb = (0u8, 0u8, 0u8);
+    let mut pixels = [(0u8, 0u8, 0u8); 16];
+
+    for py in 0..4 {
+        for px in 0..4 {
+            let x = (bx * 4 + px).min(stride_px - 1);
+            let y = (by * 4 + py).min(stride_px - 1);
+            let off = (y * stride_px + x) * 4;
+            let (r, g, b) = (rgba[off], rgba[off + 1], rgba[off + 2]);
+            pixels[py * 4 + px] = (r, g, b);
+            let lum = r as u32 + g as u32 + b as u32;
+            if lum < min_lum {
+                min_lum = lum;
+                min_rgb = (r, g, b);
+            }
+            if lum > max_lum {
+                max_lum = lum;
+                max_rgb = (r, g, b);
+            }
+        }
+    }
+
+    let c0 = to_rgb565(max_rgb.0, max_rgb.1, max_rgb.2);
+    let c1 = to_rgb565(min_rgb.0, min_rgb.1, min_rgb.2);
+
+    if c0 == c1 {
+        block_out[8..10].copy_from_slice(&c0.to_le_bytes());
+        block_out[10..12].copy_from_slice(&c1.to_le_bytes());
+        // All indices = 0 (or 2 = 0xaaaaaaaa if black)
+        let bits: u32 = if c0 == 0 { 0xaaaa_aaaa } else { 0 };
+        block_out[12..16].copy_from_slice(&bits.to_le_bytes());
+        return block_out;
+    }
+
+    // Ensure c0 > c1 for 4-color BC1/BC3 interpolation mode
+    let (hi_c, lo_c, hi_rgb, lo_rgb) = if c0 > c1 {
+        (c0, c1, max_rgb, min_rgb)
+    } else {
+        (c1, c0, min_rgb, max_rgb)
+    };
+
+    let pal = [
+        (hi_rgb.0 as i32, hi_rgb.1 as i32, hi_rgb.2 as i32),
+        (lo_rgb.0 as i32, lo_rgb.1 as i32, lo_rgb.2 as i32),
+        (
+            (2 * hi_rgb.0 as i32 + lo_rgb.0 as i32) / 3,
+            (2 * hi_rgb.1 as i32 + lo_rgb.1 as i32) / 3,
+            (2 * hi_rgb.2 as i32 + lo_rgb.2 as i32) / 3,
+        ),
+        (
+            (hi_rgb.0 as i32 + 2 * lo_rgb.0 as i32) / 3,
+            (hi_rgb.1 as i32 + 2 * lo_rgb.1 as i32) / 3,
+            (hi_rgb.2 as i32 + 2 * lo_rgb.2 as i32) / 3,
+        ),
+    ];
+
+    let mut bits: u32 = 0;
+    for (i, &(r, g, b)) in pixels.iter().enumerate() {
+        let mut best_idx = 0u32;
+        let mut best_dist = i32::MAX;
+        for (pi, &(pr, pg, pb)) in pal.iter().enumerate() {
+            let dr = r as i32 - pr;
+            let dg = g as i32 - pg;
+            let db = b as i32 - pb;
+            let dist = dr * dr + dg * dg + db * db;
+            if dist < best_dist {
+                best_dist = dist;
+                best_idx = pi as u32;
+            }
+        }
+        bits |= best_idx << (i * 2);
+    }
+
+    block_out[8..10].copy_from_slice(&hi_c.to_le_bytes());
+    block_out[10..12].copy_from_slice(&lo_c.to_le_bytes());
+    block_out[12..16].copy_from_slice(&bits.to_le_bytes());
+    block_out
+}
+
+fn downsample_2x(src: &[u8], size: usize) -> Vec<u8> {
+    let half = (size / 2).max(1);
+    let mut dst = vec![0u8; half * half * 4];
+    for y in 0..half {
+        for x in 0..half {
+            let mut sum = [0u32; 4];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let sx = (x * 2 + dx).min(size - 1);
+                    let sy = (y * 2 + dy).min(size - 1);
+                    let off = (sy * size + sx) * 4;
+                    for c in 0..4 {
+                        sum[c] += src[off + c] as u32;
+                    }
+                }
+            }
+            let doff = (y * half + x) * 4;
+            for c in 0..4 {
+                dst[doff + c] = (sum[c] / 4) as u8;
+            }
+        }
+    }
+    dst
+}
+
+/// Render a crisp glowing label into a 256x256 D2R BC3 `.texture` file (7 mip levels).
+/// `band_y_frac` places the label vertically in [0.0..1.0] (matching BO/BC/Shout row stacking).
+pub fn render_buff_label_texture(label: &str, rgb: (u8, u8, u8), band_y_frac: f32) -> Vec<u8> {
+    let size: usize = 256;
+    let mut canvas = vec![0u8; size * size * 4];
+    // Set alpha = 255 everywhere (additive black background)
+    for i in (3..canvas.len()).step_by(4) {
+        canvas[i] = 255;
+    }
+
+    let chars: Vec<char> = label.chars().collect();
+    let n = chars.len().max(1);
+    // Pixel scale per glyph cell: 6px wide x 6px tall -> each glyph is 30x42, spacing 6px
+    let cell_w: usize = if n >= 5 { 5 } else { 6 };
+    let cell_h: usize = 6;
+    let gap: usize = cell_w;
+    let total_w = n * (5 * cell_w) + (n - 1) * gap;
+    let total_h = 7 * cell_h;
+
+    let start_x = (size.saturating_sub(total_w)) / 2;
+    let start_y = ((size as f32 * band_y_frac) as usize).min(size.saturating_sub(total_h + 8));
+
+    // Draw bold mask first on a 1-channel buffer for soft glow + crisp core
+    let mut mask = vec![0u8; size * size];
+    for (ci, &ch) in chars.iter().enumerate() {
+        let g = glyph_5x7(ch);
+        let ox = start_x + ci * (5 * cell_w + gap);
+        for (row, &bits) in g.iter().enumerate() {
+            for col in 0..5 {
+                if (bits & (1 << (4 - col))) != 0 {
+                    for dy in 0..cell_h {
+                        for dx in 0..cell_w {
+                            let x = ox + col * cell_w + dx;
+                            let y = start_y + row * cell_h + dy;
+                            if x < size && y < size {
+                                mask[y * size + x] = 255;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply subtle 2px glow halo + crisp bright core
+    for y in 0..size {
+        for x in 0..size {
+            let idx = y * size + x;
+            let intensity = if mask[idx] > 0 {
+                1.0_f32
+            } else {
+                let mut near = 0u32;
+                let mut total = 0u32;
+                for dy in -2_isize..=2 {
+                    for dx in -2_isize..=2 {
+                        let nx = x as isize + dx;
+                        let ny = y as isize + dy;
+                        if nx >= 0 && (nx as usize) < size && ny >= 0 && (ny as usize) < size {
+                            total += 1;
+                            if mask[ny as usize * size + nx as usize] > 0 {
+                                near += 1;
+                            }
+                        }
+                    }
+                }
+                if near > 0 {
+                    (near as f32 / total as f32) * 0.55
+                } else {
+                    0.0
+                }
+            };
+            if intensity > 0.01 {
+                let off = idx * 4;
+                canvas[off] = (rgb.0 as f32 * intensity).clamp(0.0, 255.0) as u8;
+                canvas[off + 1] = (rgb.1 as f32 * intensity).clamp(0.0, 255.0) as u8;
+                canvas[off + 2] = (rgb.2 as f32 * intensity).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    // Build 7 mip levels: 256, 128, 64, 32, 16, 8, 4
+    let mips: usize = 7;
+    let mut mip_blobs: Vec<Vec<u8>> = Vec::with_capacity(mips);
+    let mut cur_rgba = canvas;
+    let mut cur_size = size;
+
+    for _ in 0..mips {
+        let blocks_side = (cur_size / 4).max(1);
+        let mut blob = Vec::with_capacity(blocks_side * blocks_side * 16);
+        for by in 0..blocks_side {
+            for bx in 0..blocks_side {
+                blob.extend_from_slice(&encode_bc3_block(&cur_rgba, cur_size, bx, by));
+            }
+        }
+        mip_blobs.push(blob);
+        if cur_size > 4 {
+            cur_rgba = downsample_2x(&cur_rgba, cur_size);
+            cur_size /= 2;
+        }
+    }
+
+    // Assemble exact D2R .texture binary (magic 0x2845443c, fmt=61 BC3, relative mip offsets)
+    let header_len = 36 + mips * 8;
+    let data_len: usize = mip_blobs.iter().map(|b| b.len()).sum();
+    let mut out = Vec::with_capacity(header_len + data_len);
+
+    out.extend_from_slice(&0x2845_443Cu32.to_le_bytes());
+    out.extend_from_slice(&61u16.to_le_bytes()); // BC3 / DXT5
+    out.push(2u8); // version
+    out.push(mips as u8); // flags = mip count
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes()); // depth
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(mips as u32).to_le_bytes());
+    out.extend_from_slice(&4u32.to_le_bytes()); // comp
+
+    let mut cur_data_pos = header_len;
+    for (m, blob) in mip_blobs.iter().enumerate() {
+        let rel_field_pos = 36 + m * 8 + 4;
+        let rel_offset = (cur_data_pos - rel_field_pos) as u32;
+        out.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+        out.extend_from_slice(&rel_offset.to_le_bytes());
+        cur_data_pos += blob.len();
+    }
+
+    for blob in mip_blobs {
+        out.extend_from_slice(&blob);
+    }
+
+    out
+}
+
+/// Emit crisp floating indicator `.texture` files for all enabled Buff overlays whose textures were omitted from JCY.
+pub fn generate_missing_buff_textures(
+    settings: &KqModSettings,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) {
+    let mut emit = |rel: &str, label: &str, rgb: (u8, u8, u8), band_y: f32| {
+        let key = format!("data/hd/vfx2/textures/{}", rel);
+        out.entry(key)
+            .or_insert_with(|| render_buff_label_texture(label, rgb, band_y));
+    };
+
+    if settings.buff_barb_warcries {
+        emit("barbarian/frenzy.texture", "FRZ+", (255, 110, 55), 0.14);
+    }
+
+    if settings.buff_sorc_armors_es {
+        emit("sorceress/frozen_armor.texture", "ICE1", (75, 225, 255), 0.14);
+        emit("sorceress/shiver_armor.texture", "ICE2", (75, 225, 255), 0.14);
+        emit("sorceress/chilling_armor.texture", "ICE3", (75, 225, 255), 0.14);
+        emit("sorceress/energy_shield.texture", "ES+", (120, 175, 255), 0.38);
+        emit("sorceress/enchant.texture", "FIRE+", (255, 130, 40), 0.62);
+        emit("sorceress/thunder_storm.texture", "TS+", (255, 235, 70), 0.78);
+    }
+
+    if settings.buff_sin_fade_bos {
+        emit("assassin/fade.texture", "FADE", (195, 135, 255), 0.14);
+        emit("assassin/quickness.texture", "BOS+", (255, 215, 75), 0.14);
+    }
+
+    if settings.buff_sin_ma_charges {
+        emit("assassin/phoenix_strike_1.texture", "P1", (255, 235, 120), 0.34);
+        emit("assassin/phoenix_strike_2.texture", "P2", (255, 235, 120), 0.34);
+        emit("assassin/phoenix_strike_3.texture", "P3", (255, 235, 120), 0.34);
+        emit("assassin/fist_of_fire_1.texture", "F1", (255, 95, 45), 0.54);
+        emit("assassin/fist_of_fire_2.texture", "F2", (255, 95, 45), 0.54);
+        emit("assassin/fist_of_fire_3.texture", "F3", (255, 95, 45), 0.54);
+        emit("assassin/claws_of_thunder_1.texture", "L1", (255, 240, 75), 0.72);
+        emit("assassin/claws_of_thunder_2.texture", "L2", (255, 240, 75), 0.72);
+        emit("assassin/claws_of_thunder_3.texture", "L3", (255, 240, 75), 0.72);
+        emit("assassin/blades_of_ice_1.texture", "C1", (85, 230, 255), 0.14);
+        emit("assassin/blades_of_ice_2.texture", "C2", (85, 230, 255), 0.14);
+        emit("assassin/blades_of_ice_3.texture", "C3", (85, 230, 255), 0.14);
+        emit("assassin/tiger_strike_1.texture", "T1", (255, 170, 55), 0.34);
+        emit("assassin/tiger_strike_2.texture", "T2", (255, 170, 55), 0.34);
+        emit("assassin/tiger_strike_3.texture", "T3", (255, 170, 55), 0.34);
+        emit("assassin/cobra_strike_1.texture", "S1", (85, 240, 105), 0.72);
+        emit("assassin/cobra_strike_2.texture", "S2", (85, 240, 105), 0.72);
+        emit("assassin/cobra_strike_3.texture", "S3", (85, 240, 105), 0.72);
+    }
+
+    if settings.buff_necro_bone_armor {
+        emit("necro/bone_armor.texture", "BONE+", (235, 235, 220), 0.14);
+    }
+
+    if settings.buff_druid_forms_armor {
+        emit("druid/cyclone_armor.texture", "CYC+", (90, 235, 255), 0.14);
+        emit("druid/feralrage_1.texture", "R1", (255, 75, 75), 0.38);
+        emit("druid/feralrage_2.texture", "R2", (255, 75, 75), 0.38);
+        emit("druid/feralrage_3.texture", "R3", (255, 75, 75), 0.38);
+        emit("druid/feralrage_4.texture", "R4", (255, 75, 75), 0.38);
+        emit("druid/feralrage_5.texture", "R5", (255, 75, 75), 0.38);
+        emit("druid/mark_bear.texture", "BEAR", (255, 170, 65), 0.62);
+        emit("druid/mark_wolf.texture", "WOLF", (90, 235, 140), 0.62);
+    }
+
+    if settings.buff_warlock_native {
+        emit("warlock/consume.texture", "CON+", (235, 85, 205), 0.14);
+        emit("warlock/psychic_ward.texture", "PW+", (215, 115, 255), 0.38);
+        emit("warlock/eldritch_blast.texture", "EB+", (95, 245, 130), 0.62);
+        emit("warlock/engorge.texture", "ENG+", (255, 80, 80), 0.78);
+    }
+}

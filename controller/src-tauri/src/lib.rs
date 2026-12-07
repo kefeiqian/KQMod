@@ -1,3 +1,4 @@
+pub mod buff_textures;
 pub mod builder;
 pub mod config;
 pub mod strings;
