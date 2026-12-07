@@ -158,29 +158,33 @@ fn downsample_2x(src: &[u8], size: usize) -> Vec<u8> {
     dst
 }
 
-/// Render a crisp glowing label into a 256x256 D2R BC3 `.texture` file (7 mip levels).
-/// `band_y_frac` places the label vertically in [0.0..1.0] (matching BO/BC/Shout row stacking).
+/// Render a razor-sharp 512x512 D2R BC3 `.texture` file (8 mip levels) matching battle_orders.texture's exact clarity & size.
+/// IMPORTANT: D2R's `vfx2` particle shader uses `AlphaMask.Mask` on the RED channel of `__sampler_0`,
+/// so every color MUST keep a high Red channel (R >= 220..255) for crisp full visibility!
 pub fn render_buff_label_texture(label: &str, rgb: (u8, u8, u8), band_y_frac: f32) -> Vec<u8> {
-    let size: usize = 256;
+    let size: usize = 512;
     let mut canvas = vec![0u8; size * size * 4];
-    // Set alpha = 255 everywhere (additive black background)
     for i in (3..canvas.len()).step_by(4) {
         canvas[i] = 255;
     }
 
     let chars: Vec<char> = label.chars().collect();
     let n = chars.len().max(1);
-    // Pixel scale per glyph cell: 6px wide x 6px tall -> each glyph is 30x42, spacing 6px
-    let cell_w: usize = if n >= 5 { 5 } else { 6 };
-    let cell_h: usize = 6;
-    let gap: usize = cell_w;
+    // Match battle_orders.texture's bold proportions (~17.5% height = ~91px tall on 512x512)
+    let cell_w: usize = match n {
+        1..=3 => 14,
+        4 => 12,
+        _ => 10,
+    };
+    let cell_h: usize = 13;
+    let gap: usize = cell_w + 4;
     let total_w = n * (5 * cell_w) + (n - 1) * gap;
     let total_h = 7 * cell_h;
 
     let start_x = (size.saturating_sub(total_w)) / 2;
-    let start_y = ((size as f32 * band_y_frac) as usize).min(size.saturating_sub(total_h + 8));
+    let start_y = ((size as f32 * band_y_frac) as usize).min(size.saturating_sub(total_h + 12));
 
-    // Draw bold mask first on a 1-channel buffer for soft glow + crisp core
+    // Crisp solid bold strokes (no dim blur halo!)
     let mut mask = vec![0u8; size * size];
     for (ci, &ch) in chars.iter().enumerate() {
         let g = glyph_5x7(ch);
@@ -188,10 +192,12 @@ pub fn render_buff_label_texture(label: &str, rgb: (u8, u8, u8), band_y_frac: f3
         for (row, &bits) in g.iter().enumerate() {
             for col in 0..5 {
                 if (bits & (1 << (4 - col))) != 0 {
-                    for dy in 0..cell_h {
-                        for dx in 0..cell_w {
-                            let x = ox + col * cell_w + dx;
-                            let y = start_y + row * cell_h + dy;
+                    let x0 = ox + col * cell_w;
+                    let y0 = start_y + row * cell_h;
+                    for dy in 0..(cell_h + 2) {
+                        for dx in 0..(cell_w + 2) {
+                            let x = x0 + dx;
+                            let y = y0 + dy;
                             if x < size && y < size {
                                 mask[y * size + x] = 255;
                             }
@@ -202,44 +208,20 @@ pub fn render_buff_label_texture(label: &str, rgb: (u8, u8, u8), band_y_frac: f3
         }
     }
 
-    // Apply subtle 2px glow halo + crisp bright core
     for y in 0..size {
         for x in 0..size {
             let idx = y * size + x;
-            let intensity = if mask[idx] > 0 {
-                1.0_f32
-            } else {
-                let mut near = 0u32;
-                let mut total = 0u32;
-                for dy in -2_isize..=2 {
-                    for dx in -2_isize..=2 {
-                        let nx = x as isize + dx;
-                        let ny = y as isize + dy;
-                        if nx >= 0 && (nx as usize) < size && ny >= 0 && (ny as usize) < size {
-                            total += 1;
-                            if mask[ny as usize * size + nx as usize] > 0 {
-                                near += 1;
-                            }
-                        }
-                    }
-                }
-                if near > 0 {
-                    (near as f32 / total as f32) * 0.55
-                } else {
-                    0.0
-                }
-            };
-            if intensity > 0.01 {
+            if mask[idx] > 0 {
                 let off = idx * 4;
-                canvas[off] = (rgb.0 as f32 * intensity).clamp(0.0, 255.0) as u8;
-                canvas[off + 1] = (rgb.1 as f32 * intensity).clamp(0.0, 255.0) as u8;
-                canvas[off + 2] = (rgb.2 as f32 * intensity).clamp(0.0, 255.0) as u8;
+                canvas[off] = rgb.0;
+                canvas[off + 1] = rgb.1;
+                canvas[off + 2] = rgb.2;
             }
         }
     }
 
-    // Build 7 mip levels: 256, 128, 64, 32, 16, 8, 4
-    let mips: usize = 7;
+    // Build 8 mip levels: 512, 256, 128, 64, 32, 16, 8, 4
+    let mips: usize = 8;
     let mut mip_blobs: Vec<Vec<u8>> = Vec::with_capacity(mips);
     let mut cur_rgba = canvas;
     let mut cur_size = size;
@@ -292,7 +274,9 @@ pub fn render_buff_label_texture(label: &str, rgb: (u8, u8, u8), band_y_frac: f3
     out
 }
 
-/// Emit crisp floating indicator `.texture` files for all enabled Buff overlays whose textures were omitted from JCY.
+/// Emit razor-sharp 512x512 high-R-channel floating BC3 `.texture` labels for all enabled Buff overlays.
+/// Mutually exclusive buffs share the exact same vertical row (`band_y`), while independent buffs stack cleanly upward:
+///   Row 1 (bottom, above head): 0.74   |  Row 2: 0.54   |  Row 3: 0.34   |  Row 4 (top): 0.14
 pub fn generate_missing_buff_textures(
     settings: &KqModSettings,
     out: &mut BTreeMap<String, Vec<u8>>,
@@ -303,64 +287,72 @@ pub fn generate_missing_buff_textures(
             .or_insert_with(|| render_buff_label_texture(label, rgb, band_y));
     };
 
+    // NOTE: All RGB colors keep R >= 220 so D2R's AlphaMask.Mask (Red channel) stays near-100% opaque like BO's HP+!
     if settings.buff_barb_warcries {
-        emit("barbarian/frenzy.texture", "FRZ+", (255, 110, 55), 0.14);
+        emit("barbarian/frenzy.texture", "FRZ+", (255, 110, 45), 0.74);
     }
 
     if settings.buff_sorc_armors_es {
-        emit("sorceress/frozen_armor.texture", "ICE1", (75, 225, 255), 0.14);
-        emit("sorceress/shiver_armor.texture", "ICE2", (75, 225, 255), 0.14);
-        emit("sorceress/chilling_armor.texture", "ICE3", (75, 225, 255), 0.14);
-        emit("sorceress/energy_shield.texture", "ES+", (120, 175, 255), 0.38);
-        emit("sorceress/enchant.texture", "FIRE+", (255, 130, 40), 0.62);
-        emit("sorceress/thunder_storm.texture", "TS+", (255, 235, 70), 0.78);
+        // Mutually exclusive 3 Cold Armors share Row 1 (0.74) — vivid bright ice-white-cyan with high R=225
+        emit("sorceress/frozen_armor.texture", "ICE1", (225, 250, 255), 0.74);
+        emit("sorceress/shiver_armor.texture", "ICE2", (225, 250, 255), 0.74);
+        emit("sorceress/chilling_armor.texture", "ICE3", (225, 250, 255), 0.74);
+        // Independent buffs stack upward cleanly: ES+ (Row 2) -> FIRE+ (Row 3) -> TS+ (Row 4)
+        emit("sorceress/energy_shield.texture", "ES+", (230, 210, 255), 0.54);
+        emit("sorceress/enchant.texture", "FIRE+", (255, 150, 40), 0.34);
+        emit("sorceress/thunder_storm.texture", "TS+", (255, 245, 70), 0.14);
     }
 
     if settings.buff_sin_fade_bos {
-        emit("assassin/fade.texture", "FADE", (195, 135, 255), 0.14);
-        emit("assassin/quickness.texture", "BOS+", (255, 215, 75), 0.14);
+        // Mutually exclusive Fade / Burst of Speed share Row 1 (0.74)
+        emit("assassin/fade.texture", "FADE", (235, 175, 255), 0.74);
+        emit("assassin/quickness.texture", "BOS+", (255, 225, 75), 0.74);
     }
 
     if settings.buff_sin_ma_charges {
-        emit("assassin/phoenix_strike_1.texture", "P1", (255, 235, 120), 0.34);
-        emit("assassin/phoenix_strike_2.texture", "P2", (255, 235, 120), 0.34);
-        emit("assassin/phoenix_strike_3.texture", "P3", (255, 235, 120), 0.34);
-        emit("assassin/fist_of_fire_1.texture", "F1", (255, 95, 45), 0.54);
-        emit("assassin/fist_of_fire_2.texture", "F2", (255, 95, 45), 0.54);
-        emit("assassin/fist_of_fire_3.texture", "F3", (255, 95, 45), 0.54);
-        emit("assassin/claws_of_thunder_1.texture", "L1", (255, 240, 75), 0.72);
-        emit("assassin/claws_of_thunder_2.texture", "L2", (255, 240, 75), 0.72);
-        emit("assassin/claws_of_thunder_3.texture", "L3", (255, 240, 75), 0.72);
-        emit("assassin/blades_of_ice_1.texture", "C1", (85, 230, 255), 0.14);
-        emit("assassin/blades_of_ice_2.texture", "C2", (85, 230, 255), 0.14);
-        emit("assassin/blades_of_ice_3.texture", "C3", (85, 230, 255), 0.14);
-        emit("assassin/tiger_strike_1.texture", "T1", (255, 170, 55), 0.34);
-        emit("assassin/tiger_strike_2.texture", "T2", (255, 170, 55), 0.34);
-        emit("assassin/tiger_strike_3.texture", "T3", (255, 170, 55), 0.34);
-        emit("assassin/cobra_strike_1.texture", "S1", (85, 240, 105), 0.72);
-        emit("assassin/cobra_strike_2.texture", "S2", (85, 240, 105), 0.72);
-        emit("assassin/cobra_strike_3.texture", "S3", (85, 240, 105), 0.72);
+        // 1/2/3 charges per skill are mutually exclusive and share the same slot; skills stack cleanly upward
+        emit("assassin/phoenix_strike_1.texture", "P1", (255, 240, 120), 0.54);
+        emit("assassin/phoenix_strike_2.texture", "P2", (255, 240, 120), 0.54);
+        emit("assassin/phoenix_strike_3.texture", "P3", (255, 240, 120), 0.54);
+        emit("assassin/fist_of_fire_1.texture", "F1", (255, 110, 45), 0.34);
+        emit("assassin/fist_of_fire_2.texture", "F2", (255, 110, 45), 0.34);
+        emit("assassin/fist_of_fire_3.texture", "F3", (255, 110, 45), 0.34);
+        emit("assassin/claws_of_thunder_1.texture", "L1", (255, 245, 75), 0.14);
+        emit("assassin/claws_of_thunder_2.texture", "L2", (255, 245, 75), 0.14);
+        emit("assassin/claws_of_thunder_3.texture", "L3", (255, 245, 75), 0.14);
+        // Secondary column (center x=126, z=126) for Ice / Tiger / Cobra charges
+        emit("assassin/blades_of_ice_1.texture", "C1", (225, 250, 255), 0.54);
+        emit("assassin/blades_of_ice_2.texture", "C2", (225, 250, 255), 0.54);
+        emit("assassin/blades_of_ice_3.texture", "C3", (225, 250, 255), 0.54);
+        emit("assassin/tiger_strike_1.texture", "T1", (255, 175, 55), 0.34);
+        emit("assassin/tiger_strike_2.texture", "T2", (255, 175, 55), 0.34);
+        emit("assassin/tiger_strike_3.texture", "T3", (255, 175, 55), 0.34);
+        emit("assassin/cobra_strike_1.texture", "S1", (220, 255, 145), 0.14);
+        emit("assassin/cobra_strike_2.texture", "S2", (220, 255, 145), 0.14);
+        emit("assassin/cobra_strike_3.texture", "S3", (220, 255, 145), 0.14);
     }
 
     if settings.buff_necro_bone_armor {
-        emit("necro/bone_armor.texture", "BONE+", (235, 235, 220), 0.14);
+        emit("necro/bone_armor.texture", "BONE+", (252, 248, 232), 0.74);
     }
 
     if settings.buff_druid_forms_armor {
-        emit("druid/cyclone_armor.texture", "CYC+", (90, 235, 255), 0.14);
-        emit("druid/feralrage_1.texture", "R1", (255, 75, 75), 0.38);
-        emit("druid/feralrage_2.texture", "R2", (255, 75, 75), 0.38);
-        emit("druid/feralrage_3.texture", "R3", (255, 75, 75), 0.38);
-        emit("druid/feralrage_4.texture", "R4", (255, 75, 75), 0.38);
-        emit("druid/feralrage_5.texture", "R5", (255, 75, 75), 0.38);
-        emit("druid/mark_bear.texture", "BEAR", (255, 170, 65), 0.62);
-        emit("druid/mark_wolf.texture", "WOLF", (90, 235, 140), 0.62);
+        emit("druid/cyclone_armor.texture", "CYC+", (225, 250, 255), 0.74);
+        // Mutually exclusive Feral Rage 1..5 share Row 2 (0.54)
+        emit("druid/feralrage_1.texture", "R1", (255, 85, 85), 0.54);
+        emit("druid/feralrage_2.texture", "R2", (255, 85, 85), 0.54);
+        emit("druid/feralrage_3.texture", "R3", (255, 85, 85), 0.54);
+        emit("druid/feralrage_4.texture", "R4", (255, 85, 85), 0.54);
+        emit("druid/feralrage_5.texture", "R5", (255, 85, 85), 0.54);
+        // Mutually exclusive Bear / Wolf forms share Row 3 (0.34)
+        emit("druid/mark_bear.texture", "BEAR", (255, 180, 65), 0.34);
+        emit("druid/mark_wolf.texture", "WOLF", (225, 255, 165), 0.34);
     }
 
     if settings.buff_warlock_native {
-        emit("warlock/consume.texture", "CON+", (235, 85, 205), 0.14);
-        emit("warlock/psychic_ward.texture", "PW+", (215, 115, 255), 0.38);
-        emit("warlock/eldritch_blast.texture", "EB+", (95, 245, 130), 0.62);
-        emit("warlock/engorge.texture", "ENG+", (255, 80, 80), 0.78);
+        emit("warlock/psychic_ward.texture", "PW+", (235, 165, 255), 0.74);
+        emit("warlock/consume.texture", "CON+", (255, 115, 215), 0.54);
+        emit("warlock/eldritch_blast.texture", "EB+", (225, 255, 155), 0.34);
+        emit("warlock/engorge.texture", "ENG+", (255, 95, 95), 0.14);
     }
 }

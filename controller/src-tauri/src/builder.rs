@@ -693,6 +693,38 @@ fn build_missiles_and_eyecare(
     Ok(needs_jcy_vfx)
 }
 
+/// Set the 3D position of every `vfx2` Buff indicator entity in an overlay JSON so all Buffs float cleanly ABOVE the character's head
+/// matching BO/BC/Shout height (y = 103.0), instead of below the feet (y = 100.0).
+fn set_vfx2_overlay_pos(val: &mut Value, x: f64, y: f64, z: f64) {
+    if let Some(ents) = val.get_mut("entities").and_then(|v| v.as_array_mut()) {
+        for e in ents.iter_mut() {
+            let has_vfx2 = e
+                .get("components")
+                .and_then(|c| c.as_array())
+                .map(|comps| {
+                    comps.iter().any(|c| {
+                        c.get("filename")
+                            .and_then(|f| f.as_str())
+                            .map(|f| f.contains("vfx2/particles/"))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            if has_vfx2 {
+                if let Some(comps) = e.get_mut("components").and_then(|c| c.as_array_mut()) {
+                    for c in comps.iter_mut() {
+                        if c.get("type").and_then(|t| t.as_str()) == Some("TransformDefinitionComponent") {
+                            c.as_object_mut().map(|obj| {
+                                obj.insert("position".to_string(), json!({ "x": x, "y": y, "z": z }));
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn build_buff_overlays(
     sources: &Path,
     settings: &KqModSettings,
@@ -701,11 +733,24 @@ fn build_buff_overlays(
     let ov_root = sources.join("jcy/overlays_native/data/hd/overlays");
     let mut copied_any = false;
 
-    let mut copy_list = |rel_files: &[&str]| -> Result<(), String> {
+    // Above-head aligned columns (exact same height y=103.0 as BO/BC/Shout):
+    //   Right column (BO/BC/Shout):    (128.25, 103.0, 123.75)
+    //   Left column (Class Buffs):     (123.75, 103.0, 128.25)
+    //   Center column (MA secondary):  (126.0,  103.0, 126.0)
+    let left_col = (123.75_f64, 103.0_f64, 128.25_f64);
+    let center_col = (126.0_f64, 103.0_f64, 126.0_f64);
+
+    let mut copy_overlay = |rel_files: &[&str], pos: Option<(f64, f64, f64)>| -> Result<(), String> {
         for rel in rel_files {
             let fp = ov_root.join(rel);
             if fp.exists() {
-                stage_single_file(&fp, &format!("data/hd/overlays/{}", rel), out)?;
+                if let Some((x, y, z)) = pos {
+                    let mut val = read_jsonc_file(&fp)?;
+                    set_vfx2_overlay_pos(&mut val, x, y, z);
+                    out.insert(format!("data/hd/overlays/{}", rel), to_pretty_bytes(&val)?);
+                } else {
+                    stage_single_file(&fp, &format!("data/hd/overlays/{}", rel), out)?;
+                }
                 copied_any = true;
             }
         }
@@ -713,70 +758,92 @@ fn build_buff_overlays(
     };
 
     if settings.buff_barb_warcries {
-        copy_list(&[
-            "common/battleorders.json",
-            "common/battlecommand.json",
-            "common/shout.json",
-            "barbarian/frenzy.json",
-        ])?;
+        // BO / BC / Shout stay in their native Right Column (128.25, 103.0, 123.75)
+        copy_overlay(
+            &[
+                "common/battleorders.json",
+                "common/battlecommand.json",
+                "common/shout.json",
+            ],
+            None,
+        )?;
+        copy_overlay(&["barbarian/frenzy.json"], Some(left_col))?;
     }
     if settings.buff_sorc_armors_es {
-        copy_list(&[
-            "sorceress/energyshield.json",
-            "sorceress/frozenarmor.json",
-            "sorceress/shiverarmor.json",
-            "sorceress/chillarmor.json",
-            "sorceress/enchant.json",
-            "sorceress/thunderstormback.json",
-        ])?;
+        // All Sorceress buffs cleanly above head in Left Column (y=103.0), stacking upward (Cold Armors -> ES+ -> FIRE+ -> TS+)
+        copy_overlay(
+            &[
+                "sorceress/frozenarmor.json",
+                "sorceress/shiverarmor.json",
+                "sorceress/chillarmor.json",
+                "sorceress/energyshield.json",
+                "sorceress/enchant.json",
+                "sorceress/thunderstormback.json",
+            ],
+            Some(left_col),
+        )?;
     }
     if settings.buff_sin_fade_bos {
-        copy_list(&["assassin/fade.json", "assassin/quickness.json"])?;
+        copy_overlay(&["assassin/fade.json", "assassin/quickness.json"], Some(left_col))?;
     }
     if settings.buff_sin_ma_charges {
-        copy_list(&[
-            "common/progressive_cold_1.json",
-            "common/progressive_cold_2.json",
-            "common/progressive_cold_3.json",
-            "common/progressive_damage_1.json",
-            "common/progressive_damage_2.json",
-            "common/progressive_damage_3.json",
-            "common/progressive_fire_1.json",
-            "common/progressive_fire_2.json",
-            "common/progressive_fire_3.json",
-            "common/progressive_lightning_1.json",
-            "common/progressive_lightning_2.json",
-            "common/progressive_lightning_3.json",
-            "common/progressive_other_1.json",
-            "common/progressive_other_2.json",
-            "common/progressive_other_3.json",
-            "common/progressive_steal_1.json",
-            "common/progressive_steal_2.json",
-            "common/progressive_steal_3.json",
-        ])?;
+        copy_overlay(
+            &[
+                "common/progressive_other_1.json",
+                "common/progressive_other_2.json",
+                "common/progressive_other_3.json",
+                "common/progressive_fire_1.json",
+                "common/progressive_fire_2.json",
+                "common/progressive_fire_3.json",
+                "common/progressive_lightning_1.json",
+                "common/progressive_lightning_2.json",
+                "common/progressive_lightning_3.json",
+            ],
+            Some(left_col),
+        )?;
+        copy_overlay(
+            &[
+                "common/progressive_cold_1.json",
+                "common/progressive_cold_2.json",
+                "common/progressive_cold_3.json",
+                "common/progressive_damage_1.json",
+                "common/progressive_damage_2.json",
+                "common/progressive_damage_3.json",
+                "common/progressive_steal_1.json",
+                "common/progressive_steal_2.json",
+                "common/progressive_steal_3.json",
+            ],
+            Some(center_col),
+        )?;
     }
     if settings.buff_necro_bone_armor {
-        copy_list(&["necro/bonearmor_front.json"])?;
+        copy_overlay(&["necro/bonearmor_front.json"], Some(left_col))?;
     }
     if settings.buff_druid_forms_armor {
-        copy_list(&[
-            "druid/cyclonearmor_1back.json",
-            "druid/feralrage_1.json",
-            "druid/feralrage_2.json",
-            "druid/feralrage_3.json",
-            "druid/feralrage_4.json",
-            "druid/feralrage_5.json",
-            "common/bloodlust_state.json",
-            "common/impregnated.json",
-        ])?;
+        copy_overlay(
+            &[
+                "druid/cyclonearmor_1back.json",
+                "druid/feralrage_1.json",
+                "druid/feralrage_2.json",
+                "druid/feralrage_3.json",
+                "druid/feralrage_4.json",
+                "druid/feralrage_5.json",
+                "common/bloodlust_state.json",
+                "common/impregnated.json",
+            ],
+            Some(left_col),
+        )?;
     }
     if settings.buff_warlock_native {
-        copy_list(&[
-            "warlock/warlockconsume.json",
-            "warlock/psychicward.json",
-            "warlock/eldritchblastperiodic.json",
-            "warlock/engorgestate.json",
-        ])?;
+        copy_overlay(
+            &[
+                "warlock/warlockconsume.json",
+                "warlock/psychicward.json",
+                "warlock/eldritchblastperiodic.json",
+                "warlock/engorgestate.json",
+            ],
+            Some(left_col),
+        )?;
     }
     if settings.buff_shrines_exp_stamina {
         let single_pillar = load_mzmod_guide_entities(sources)?
@@ -2465,7 +2532,8 @@ mod tests {
         assert!(!map.contains_key("data/hd/local/video/logoanim.flac"));
         assert!(map.contains_key("data/hd/global/video/blizzardlogos.webm"));
 
-        // 5. All Sorceress/Assassin/Necro/Druid/Warlock Buff indicator textures are generated as valid BC3 D2R .texture files
+        // 5. All Sorceress/Assassin/Necro/Druid/Warlock Buff indicator textures are sharp 512x512 BC3 D2R .texture files
+        //    and their overlay 3D positions are aligned above the character's head (y=103.0 matching BO/BC/Shout)
         for rel in [
             "data/hd/vfx2/textures/sorceress/frozen_armor.texture",
             "data/hd/vfx2/textures/sorceress/shiver_armor.texture",
@@ -2481,8 +2549,24 @@ mod tests {
             let tex = map.get(rel).unwrap_or_else(|| panic!("Missing buff texture: {}", rel));
             assert_eq!(&tex[0..4], &0x2845_443Cu32.to_le_bytes());
             assert_eq!(u16::from_le_bytes([tex[4], tex[5]]), 61);
-            // 36 + 7*8 + (65536 + 16384 + 4096 + 1024 + 256 + 64 + 16) = 87468 bytes
-            assert_eq!(tex.len(), 87468);
+            // 512x512 with 8 mips: 36 + 8*8 + (262144+65536+16384+4096+1024+256+64+16) = 349620 bytes
+            assert_eq!(tex.len(), 349620);
         }
+        let fa_ov: Value = serde_json::from_slice(&map["data/hd/overlays/sorceress/frozenarmor.json"]).unwrap();
+        let fa_vfx_ent = fa_ov["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e.to_string().contains("frozen_armor.particles"))
+            .unwrap();
+        let fa_tr = fa_vfx_ent["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["type"] == "TransformDefinitionComponent")
+            .unwrap();
+        assert_eq!(fa_tr["position"]["y"], 103.0);
+        assert_eq!(fa_tr["position"]["x"], 123.75);
+        assert_eq!(fa_tr["position"]["z"], 128.25);
     }
 }
