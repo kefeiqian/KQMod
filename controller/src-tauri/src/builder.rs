@@ -778,13 +778,157 @@ fn build_buff_overlays(
         ])?;
     }
     if settings.buff_shrines_exp_stamina {
-        copy_list(&[
-            "common/shrine_experience.json",
-            "common/shrine_stamina.json",
-        ])?;
+        let single_pillar = load_mzmod_guide_entities(sources)?
+            .into_iter()
+            .take(1)
+            .collect::<Vec<_>>();
+        for rel in ["common/shrine_experience.json", "common/shrine_stamina.json"] {
+            let fp = ov_root.join(rel);
+            if fp.exists() {
+                let mut val = read_jsonc_file(&fp)?;
+                replace_porory_with_mzmod_guides(&mut val, &single_pillar);
+                out.insert(format!("data/hd/overlays/{}", rel), to_pretty_bytes(&val)?);
+                copied_any = true;
+            }
+        }
     }
 
     Ok(copied_any)
+}
+
+fn load_mzmod_guide_entities(sources: &Path) -> Result<Vec<Value>, String> {
+    let ref_path = sources.join("mzmod/roomtiles/data/hd/roomtiles/act_1_catacombs_down.json");
+    let val = read_jsonc_file(&ref_path)?;
+    let guides = val
+        .get("entities")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter(|e| {
+                    e.get("name")
+                        .and_then(|n| n.as_str())
+                        .map(|n| n.starts_with("mzmod_entrance_guide_"))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(guides)
+}
+
+/// Replace any JCY Porory ground contour-ring beacon prefab entities with MzMod's clean Horadric starlight guides.
+fn replace_porory_with_mzmod_guides(val: &mut Value, guide_template: &[Value]) -> bool {
+    let mut offsets: Vec<(f64, f64)> = Vec::new();
+    if let Some(ents) = val.get_mut("entities").and_then(|v| v.as_array_mut()) {
+        ents.retain(|e| {
+            let is_porory = e
+                .get("components")
+                .and_then(|c| c.as_array())
+                .map(|comps| {
+                    comps.iter().any(|c| {
+                        c.get("prefab")
+                            .and_then(|p| p.as_str())
+                            .map(|p| p.to_ascii_lowercase().contains("porory/beacon/"))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            if is_porory {
+                let mut px = 0.0_f64;
+                let mut pz = 0.0_f64;
+                if let Some(comps) = e.get("components").and_then(|c| c.as_array()) {
+                    for c in comps {
+                        if c.get("type").and_then(|t| t.as_str()) == Some("TransformDefinitionComponent") {
+                            if let Some(pos) = c.get("position") {
+                                px = pos.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                pz = pos.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            }
+                        }
+                    }
+                }
+                offsets.push((px, pz));
+                false
+            } else {
+                true
+            }
+        });
+
+        if offsets.is_empty() {
+            return false;
+        }
+
+        let mut next_id: u64 = 1297750000;
+        for (oi, (ox, oz)) in offsets.iter().enumerate() {
+            for (gi, tmpl) in guide_template.iter().enumerate() {
+                let mut clone = tmpl.clone();
+                if let Some(obj) = clone.as_object_mut() {
+                    obj.insert("name".to_string(), json!(format!("kqmod_mz_guide_{}_{}", oi, gi)));
+                    obj.insert("id".to_string(), json!(next_id));
+                    next_id += 1;
+                }
+                if let Some(comps) = clone.get_mut("components").and_then(|v| v.as_array_mut()) {
+                    for c in comps.iter_mut() {
+                        if c.get("type").and_then(|t| t.as_str()) == Some("TransformDefinitionComponent") {
+                            if let Some(pos) = c.get_mut("position").and_then(|p| p.as_object_mut()) {
+                                let bx = pos.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                let bz = pos.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                pos.insert("x".to_string(), json!(bx + ox));
+                                pos.insert("z".to_string(), json!(bz + oz));
+                            }
+                        }
+                    }
+                }
+                ents.push(clone);
+            }
+        }
+    } else {
+        return false;
+    }
+
+    // Ensure horadric_light particle dependency is registered
+    let horadric_path = "data/hd/vfx/particles/overlays/object/horadric_light/fx_horadric_light.particles";
+    if let Some(deps_p) = val
+        .get_mut("dependencies")
+        .and_then(|d| d.get_mut("particles"))
+        .and_then(|p| p.as_array_mut())
+    {
+        let has_it = deps_p.iter().any(|item| {
+            item.get("path")
+                .and_then(|s| s.as_str())
+                .map(|s| s.eq_ignore_ascii_case(horadric_path))
+                .unwrap_or(false)
+        });
+        if !has_it {
+            deps_p.push(json!({ "path": horadric_path }));
+        }
+    }
+    true
+}
+
+fn stage_dir_replacing_porory(
+    base_dir: &Path,
+    guide_template: &[Value],
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let mut temp = BTreeMap::new();
+    stage_dir_into(base_dir, &mut temp)?;
+    for (rel, bytes) in temp {
+        if rel.ends_with(".json") {
+            if let Ok(raw) = std::str::from_utf8(&bytes) {
+                if raw.to_ascii_lowercase().contains("porory/beacon/") {
+                    if let Ok(mut val) = parse_jsonc(raw) {
+                        if replace_porory_with_mzmod_guides(&mut val, guide_template) {
+                            out.insert(rel, to_pretty_bytes(&val)?);
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.insert(rel, bytes);
+    }
+    Ok(())
 }
 
 fn build_enemies(
@@ -1304,14 +1448,14 @@ fn build_ui_and_hud(
                         .cloned()
                     {
                         if let Some(f) = tooltip.get_mut("fields").and_then(|v| v.as_object_mut()) {
-                            f.insert("rect".to_string(), json!({ "x": 758, "y": 1368 }));
+                            f.insert("rect".to_string(), json!({ "x": 774, "y": 1356 }));
                         }
                         if let Some(btns) = tooltip.get_mut("children").and_then(|v| v.as_array_mut()) {
                             for (idx, btn) in btns.iter_mut().enumerate() {
                                 if let Some(bf) = btn.get_mut("fields").and_then(|v| v.as_object_mut()) {
                                     bf.insert(
                                         "rect".to_string(),
-                                        json!({ "x": (idx as i64) * 53, "y": 0, "scale": 0.62 }),
+                                        json!({ "x": (idx as i64) * 50, "y": 0, "scale": 0.58 }),
                                     );
                                 }
                             }
@@ -1771,6 +1915,7 @@ pub fn build_file_map(
     }
 
     // 4. Guides: RoomTiles, Waypoints, Tal Rasha Tomb Symbols, Nihlathak, Quest Books, Presets, Cain
+    let mzmod_guides = load_mzmod_guide_entities(sources_dir)?;
     match settings.entrances_mode {
         EntrancesMode::Off => {}
         EntrancesMode::Will37 => {
@@ -1780,11 +1925,10 @@ pub fn build_file_map(
             stage_dir_into(&sources_dir.join("mzmod/roomtiles"), &mut out)?;
         }
         EntrancesMode::MergedFull => {
-            // Start with JCY's extra up-stairs roomtiles, then layer MzMod's 47 down-stairs guides on top
-            stage_dir_into(&sources_dir.join("jcy/roomtiles_extra"), &mut out)?;
+            // Convert JCY up-stairs Porory contour rings to MzMod's clean Horadric starlight guides, then layer MzMod's 47 down-stairs guides
+            stage_dir_replacing_porory(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut out)?;
             stage_dir_into(&sources_dir.join("mzmod/roomtiles"), &mut out)?;
             needs_jcy_vfx = true;
-            needs_jcy_porory = true;
         }
     }
     if settings.mzmod_tomb_symbols {
@@ -1816,9 +1960,12 @@ pub fn build_file_map(
         (settings.jcy_preset_act5, "expansion"),
     ] {
         if enabled {
-            stage_dir_into(&sources_dir.join(format!("jcy/preset_{}", act)), &mut out)?;
+            stage_dir_replacing_porory(
+                &sources_dir.join(format!("jcy/preset_{}", act)),
+                &mzmod_guides,
+                &mut out,
+            )?;
             needs_jcy_vfx = true;
-            needs_jcy_porory = true;
         }
     }
     if settings.jcy_cain_aura {
@@ -2222,9 +2369,21 @@ mod tests {
         let bg = inv_children.iter().find(|c| c["name"] == "background").unwrap();
         assert_eq!(bg["fields"]["filename"], "PANEL\\Inventory\\Background");
         let tip = inv_children.iter().find(|c| c["name"] == "tooltip").unwrap();
-        assert_eq!(tip["fields"]["rect"]["x"], 758);
-        assert_eq!(tip["fields"]["rect"]["y"], 1368);
+        assert_eq!(tip["fields"]["rect"]["x"], 774);
+        assert_eq!(tip["fields"]["rect"]["y"], 1356);
         assert_eq!(tip["children"].as_array().unwrap().len(), 6);
+
+        // 1c. All JCY Porory ground contour-ring beacons are converted to MzMod's clean Horadric starlight guides
+        assert!(map.keys().all(|k| !k.contains("porory")));
+        let up_rt = std::str::from_utf8(&map["data/hd/roomtiles/act_3_mephisto_up_l.json"]).unwrap();
+        assert!(!up_rt.contains("porory"));
+        assert!(up_rt.contains("fx_horadric_light.particles"));
+        let border_p = std::str::from_utf8(&map["data/hd/env/preset/act1/outdoors/bord1o.json"]).unwrap();
+        assert!(!border_p.contains("porory"));
+        assert!(border_p.contains("fx_horadric_light.particles"));
+        let shrine_ov = std::str::from_utf8(&map["data/hd/overlays/common/shrine_experience.json"]).unwrap();
+        assert!(!shrine_ov.contains("porory"));
+        assert!(shrine_ov.contains("fx_horadric_light.particles"));
 
         // 2. Mini Cube is permanently docked bottom-right: no close (X) button, no floating 4-button bar,
         //    and Knowledge Scroll button sits right above the Transmute button
