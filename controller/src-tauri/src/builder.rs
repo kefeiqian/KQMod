@@ -1021,6 +1021,46 @@ fn build_ui_and_hud(
                         dst.insert(k, v);
                     }
                 }
+                // Make Knowledge Scroll / formula hover tooltips high-opacity dark obsidian with crisp gold border
+                dst.insert(
+                    "StandardToolTipStyle".to_string(),
+                    json!({
+                        "fontStyle": { "options": { "newlineHandling": "standard" } },
+                        "backgroundColor": [0.0, 0.0, 0.0, 0.96],
+                        "inGameBackgroundColor": [0.0, 0.0, 0.0, 0.95],
+                        "drawBorder": true,
+                        "borderColor": [0.55, 0.45, 0.25, 0.95]
+                    }),
+                );
+                dst.insert(
+                    "StandardLeftToolTipStyle".to_string(),
+                    json!({
+                        "fontStyle": {
+                            "alignment": { "h": "left", "v": "center" },
+                            "options": { "newlineHandling": "standard" }
+                        },
+                        "backgroundColor": [0.0, 0.0, 0.0, 0.96],
+                        "inGameBackgroundColor": [0.0, 0.0, 0.0, 0.95],
+                        "drawBorder": true,
+                        "borderColor": [0.55, 0.45, 0.25, 0.95]
+                    }),
+                );
+                dst.insert(
+                    "MonstersinfoToolTipStyle".to_string(),
+                    json!({
+                        "fontStyle": {
+                            "alignment": { "h": "left", "v": "center" },
+                            "options": { "newlineHandling": "standard" }
+                        },
+                        "backgroundColor": [0.0, 0.0, 0.0, 0.96],
+                        "inGameBackgroundColor": [0.0, 0.0, 0.0, 0.95],
+                        "drawBorder": true,
+                        "borderColor": [0.55, 0.45, 0.25, 0.95]
+                    }),
+                );
+                if let Some(ts) = dst.get_mut("TooltipStyle").and_then(|v| v.as_object_mut()) {
+                    ts.insert("backgroundColor".to_string(), json!([0.0, 0.0, 0.0, 0.94]));
+                }
             }
         }
         out.insert("data/global/ui/layouts/_profilehd.json".to_string(), to_pretty_bytes(&prof)?);
@@ -1110,7 +1150,7 @@ fn build_ui_and_hud(
                         "type": "ButtonWidget",
                         "name": "KQModKnowledgeButton",
                         "fields": {
-                            "rect": { "x": -71.75, "y": 212, "scale": 0.9 },
+                            "rect": { "x": -71.75, "y": 155, "scale": 0.9 },
                             "filename": "panel\\HUD_02\\QuestLog",
                             "hoveredFrame": 2,
                             "tooltipString": "@JcyKnowledge",
@@ -2194,6 +2234,10 @@ mod tests {
         assert!(cube_children.iter().all(|c| c["name"] != "close"));
         let know = cube_children.iter().find(|c| c["name"] == "KQModKnowledgeButton").unwrap();
         assert_eq!(know["fields"]["onClickMessage"], "PanelManager:TogglePanel:messagePanel");
+        assert_eq!(know["fields"]["rect"]["y"], 155);
+        let prof: Value = serde_json::from_slice(&map["data/global/ui/layouts/_profilehd.json"]).unwrap();
+        assert_eq!(prof["StandardToolTipStyle"]["backgroundColor"][3], 0.96);
+        assert_eq!(prof["StandardLeftToolTipStyle"]["backgroundColor"][3], 0.96);
         assert!(inv_children.iter().all(|c| c["name"] != "MzModMiniCubeInventoryButton"));
         assert!(!map.contains_key("data/global/ui/layouts/jcyminibuttonshd.json"));
 
