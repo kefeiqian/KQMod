@@ -971,18 +971,24 @@ fn build_ui_and_hud(
         }
     }
 
-    // 3. Mini Cube panel & cube grid sprite
+    // 3. Mini Cube panel & cube grid sprite (priority 101 so it renders independently above borders/HUD)
     match settings.mini_cube_mode {
         MiniCubeMode::MzModAutoBottomRight => {
-            stage_single_file(
-                &m_lay.join("horadriccubeminilayouthd.json"),
-                "data/global/ui/layouts/horadriccubeminilayouthd.json",
-                out,
-            )?;
+            let mut cube = read_jsonc_file(&m_lay.join("horadriccubeminilayouthd.json"))?;
+            if let Some(fields) = cube.get_mut("fields").and_then(|v| v.as_object_mut()) {
+                fields.insert("priority".to_string(), json!(101));
+            }
+            out.insert(
+                "data/global/ui/layouts/horadriccubeminilayouthd.json".to_string(),
+                to_pretty_bytes(&cube)?,
+            );
             stage_dir_into(&sources.join("will/cube_sprite"), out)?;
         }
         MiniCubeMode::WillRightManual => {
-            let cube = read_jsonc_file(&w_lay.join("horadriccubeminilayouthd.json"))?;
+            let mut cube = read_jsonc_file(&w_lay.join("horadriccubeminilayouthd.json"))?;
+            if let Some(fields) = cube.get_mut("fields").and_then(|v| v.as_object_mut()) {
+                fields.insert("priority".to_string(), json!(101));
+            }
             out.insert(
                 "data/global/ui/layouts/horadriccubeminilayouthd.json".to_string(),
                 to_pretty_bytes(&cube)?,
@@ -996,21 +1002,41 @@ fn build_ui_and_hud(
         MiniCubeMode::Off => {}
     }
 
-    // 4. PlayerInventoryExpansionLayoutHD (merges MiniCube button + optional JCY 6-formula cheat sheet!)
+    // 4. PlayerInventoryExpansionLayoutHD
+    // When jcy_inventory_formulas is ON, use JCY's full inventory layout so ALL equipment slots & grid match jcy\inventory\Background pixel-perfectly!
     let need_inv = settings.mini_cube_mode != MiniCubeMode::Off || settings.jcy_inventory_formulas;
     if need_inv {
-        let mut inv = read_jsonc_file(&w_lay.join("playerinventoryexpansionlayouthd.json"))?;
+        let mut inv = if settings.jcy_inventory_formulas {
+            read_jsonc_file(&j_lay.join("playerinventoryexpansionlayouthd.json"))?
+        } else {
+            read_jsonc_file(&w_lay.join("playerinventoryexpansionlayouthd.json"))?
+        };
         if let Some(children) = inv.get_mut("children").and_then(|v| v.as_array_mut()) {
-            // Remove Will's default button first, then attach exactly what's selected
-            children.retain(|c| c.get("name").and_then(|x| x.as_str()) != Some("WillMiniCube"));
+            // Strip any pre-existing cube buttons/timers so we attach only the selected mini_cube_mode cleanly
+            children.retain(|c| {
+                let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                !matches!(
+                    n,
+                    "WillMiniCube"
+                        | "MzModMiniCubeInventoryButton"
+                        | "OpenJcyMiniCube"
+                        | "UnloadJcyMiniCubeClose"
+                        | "OpenJcyMiniCubeClose"
+                )
+            });
 
             match settings.mini_cube_mode {
                 MiniCubeMode::MzModAutoBottomRight => {
+                    let btn_rect = if settings.jcy_inventory_formulas {
+                        json!({ "x": 920, "y": 1345, "scale": 0.55 })
+                    } else {
+                        json!({ "x": 870, "y": 1310, "scale": 0.6 })
+                    };
                     children.push(json!({
                         "type": "ButtonWidget",
                         "name": "MzModMiniCubeInventoryButton",
                         "fields": {
-                            "rect": { "x": 870, "y": 1310, "scale": 0.6 },
+                            "rect": btn_rect,
                             "filename": "Items\\Misc\\Quest\\Horadric_Cube",
                             "tooltipString": "@Mzz2blib",
                             "sound": "cursor_select_hd",
@@ -1019,11 +1045,16 @@ fn build_ui_and_hud(
                     }));
                 }
                 MiniCubeMode::WillRightManual => {
+                    let btn_rect = if settings.jcy_inventory_formulas {
+                        json!({ "x": 920, "y": 1345, "scale": 0.55 })
+                    } else {
+                        json!({ "x": 1230, "y": 1050, "scale": 0.5 })
+                    };
                     children.push(json!({
                         "type": "ButtonWidget",
                         "name": "WillMiniCube",
                         "fields": {
-                            "rect": { "x": 1230, "y": 1050, "scale": 0.5 },
+                            "rect": btn_rect,
                             "filename": "Items\\Misc\\Quest\\Horadric_Cube",
                             "tooltipString": "Open Mini Cube",
                             "sound": "cursor_select_hd",
@@ -1047,26 +1078,6 @@ fn build_ui_and_hud(
                     }
                 }
                 MiniCubeMode::Off => {}
-            }
-
-            if settings.jcy_inventory_formulas {
-                let jinv = read_jsonc_file(&j_lay.join("playerinventoryexpansionlayouthd.json"))?;
-                if let Some(j_children) = jinv.get("children").and_then(|v| v.as_array()) {
-                    // Use JCY inventory background with formula slot frame
-                    for c in children.iter_mut() {
-                        if c.get("name").and_then(|x| x.as_str()) == Some("background") {
-                            if let Some(f) = c.get_mut("fields").and_then(|v| v.as_object_mut()) {
-                                f.insert("filename".to_string(), json!("jcy\\inventory\\Background"));
-                            }
-                        }
-                    }
-                    // Append JCY's tooltip formula container
-                    for jc in j_children {
-                        if jc.get("name").and_then(|x| x.as_str()) == Some("tooltip") {
-                            children.push(jc.clone());
-                        }
-                    }
-                }
             }
         }
         out.insert(
@@ -1132,6 +1143,11 @@ fn build_ui_and_hud(
             "data/global/ui/layouts/bankexpansionlayouthd.json",
             out,
         )?;
+        stage_single_file(
+            &j_lay.join("panelborderspanelhd.json"),
+            "data/global/ui/layouts/panelborderspanelhd.json",
+            out,
+        )?;
         for i in 1..=9 {
             stage_single_file(
                 &j_lay.join(format!("JcyStashPage{}hd.json", i)),
@@ -1167,9 +1183,12 @@ fn build_ui_and_hud(
     if settings.jcy_mini_buttons {
         let mut mb = read_jsonc_file(&j_lay.join("JcyMiniButtonshd.json"))?;
         if let Some(children) = mb.get_mut("children").and_then(|v| v.as_array_mut()) {
-            // Smart wiring: route the cube button to whichever mini cube is active, hide buttons whose target is off
+            // Keep Mini Cube completely independent from Stash: only show Stash button when explicitly enabled
             children.retain(|c| {
                 let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                if n == "stash" && !settings.jcy_mini_stash_button {
+                    return false;
+                }
                 if n == "cube" && settings.mini_cube_mode == MiniCubeMode::Off {
                     return false;
                 }
@@ -1178,13 +1197,19 @@ fn build_ui_and_hud(
                 }
                 true
             });
-            for c in children.iter_mut() {
-                if c.get("name").and_then(|x| x.as_str()) == Some("cube") {
-                    let target_msg = match settings.mini_cube_mode {
-                        MiniCubeMode::JcyLinkedInventory => "PanelManager:TogglePanel:JcyMiniCube",
-                        _ => "PanelManager:TogglePanel:HoradricCubeMiniLayout",
-                    };
-                    if let Some(f) = c.get_mut("fields").and_then(|v| v.as_object_mut()) {
+            // Re-pack button X offsets cleanly with no blank gaps and wire cube target accurately
+            for (idx, c) in children.iter_mut().enumerate() {
+                let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if let Some(f) = c.get_mut("fields").and_then(|v| v.as_object_mut()) {
+                    f.insert(
+                        "rect".to_string(),
+                        json!({ "x": (idx as f64) * 65.0, "y": 0, "scale": 0.8 }),
+                    );
+                    if n == "cube" {
+                        let target_msg = match settings.mini_cube_mode {
+                            MiniCubeMode::JcyLinkedInventory => "PanelManager:TogglePanel:JcyMiniCube",
+                            _ => "PanelManager:TogglePanel:HoradricCubeMiniLayout",
+                        };
                         f.insert("onClickMessage".to_string(), json!(target_msg));
                     }
                 }
@@ -1215,7 +1240,23 @@ fn build_ui_and_hud(
 
     if settings.jcy_quick_remake_difficulty {
         stage_single_file(&j_lay.join("JcyRemakeHellGamehd.json"), "data/global/ui/layouts/jcyremakehellgamehd.json", out)?;
-        stage_single_file(&j_lay.join("pauselayoutgardenhd.json"), "data/global/ui/layouts/pauselayoutgardenhd.json", out)?;
+        // Strip JCY's instant-exit TimerWidget ("gotomain" -> PausePanelMessage:ExitGame) so ESC opens the normal Pause Menu!
+        let mut pause = read_jsonc_file(&j_lay.join("pauselayoutgardenhd.json"))?;
+        if let Some(children) = pause.get_mut("children").and_then(|v| v.as_array_mut()) {
+            children.retain(|c| {
+                let is_timer = c.get("type").and_then(|x| x.as_str()) == Some("TimerWidget");
+                let msg = c
+                    .get("fields")
+                    .and_then(|f| f.get("message"))
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("");
+                !(is_timer && msg.contains("ExitGame"))
+            });
+        }
+        out.insert(
+            "data/global/ui/layouts/pauselayoutgardenhd.json".to_string(),
+            to_pretty_bytes(&pause)?,
+        );
         stage_single_file(&j_lay.join("mainmenupanelhd.json"), "data/global/ui/layouts/mainmenupanelhd.json", out)?;
     }
 
@@ -1528,9 +1569,19 @@ pub fn build_file_map(
         stage_dir_into(&sources_dir.join("jcy/porory"), &mut out)?;
     }
 
-    // 8. UI, Mini Cube, HUD, Tools, Skip Videos
+    // 8. UI, Mini Cube, HUD, Tools, Skip Videos (preserve title-screen logoanim/logoloop!)
     if settings.jcy_skip_intro_videos {
-        stage_dir_into(&sources_dir.join("jcy/skip_videos"), &mut out)?;
+        let mut vid_map = BTreeMap::new();
+        stage_dir_into(&sources_dir.join("jcy/skip_videos"), &mut vid_map)?;
+        for (rel, bytes) in vid_map {
+            if rel.ends_with("/logoanim.webm")
+                || rel.ends_with("/logoloop.webm")
+                || rel.ends_with("/logoanim.flac")
+            {
+                continue;
+            }
+            out.insert(rel, bytes);
+        }
     }
     build_ui_and_hud(sources_dir, settings, &mut out)?;
 
@@ -1851,5 +1902,44 @@ mod tests {
             std::str::from_utf8(&map["data/global/dataversionbuild.txt"]).unwrap(),
             "95032"
         );
+    }
+
+    #[test]
+    fn test_ui_bugfixes_stash_minicube_esc_and_title_logo() {
+        let s = KqModSettings::preset_recommended();
+        let (map, _) = build_file_map(&real_sources_root(), &s).unwrap();
+
+        // 1. Stash uses native D2R 3.4 layout by default (no misaligned bankexpansionlayouthd)
+        assert!(!map.contains_key("data/global/ui/layouts/bankexpansionlayouthd.json"));
+
+        // 1b. Inventory formulas uses JCY's aligned equipment slot rects matching jcy\inventory\Background
+        let inv: Value = serde_json::from_slice(&map["data/global/ui/layouts/playerinventoryexpansionlayouthd.json"]).unwrap();
+        let inv_children = inv["children"].as_array().unwrap();
+        let gloves = inv_children.iter().find(|c| c["name"] == "slot_gloves").unwrap();
+        assert_eq!(gloves["fields"]["rect"]["x"], 422);
+        assert_eq!(gloves["fields"]["rect"]["y"], 564);
+
+        // 2. Mini Cube is independent of Stash (priority 101, no stash button in JcyMiniButtons by default)
+        let cube: Value = serde_json::from_slice(&map["data/global/ui/layouts/horadriccubeminilayouthd.json"]).unwrap();
+        assert_eq!(cube["fields"]["priority"], 101);
+        let mb: Value = serde_json::from_slice(&map["data/global/ui/layouts/jcyminibuttonshd.json"]).unwrap();
+        let mb_children = mb["children"].as_array().unwrap();
+        assert!(mb_children.iter().all(|c| c["name"] != "stash"));
+        assert_eq!(mb_children[0]["name"], "cube");
+        assert_eq!(mb_children[0]["fields"]["rect"]["x"], 0.0);
+
+        // 3. ESC Pause Menu NEVER has an auto-exit TimerWidget
+        let pause: Value = serde_json::from_slice(&map["data/global/ui/layouts/pauselayoutgardenhd.json"]).unwrap();
+        let has_exit_timer = pause["children"].as_array().unwrap().iter().any(|c| {
+            c["type"] == "TimerWidget"
+                && c["fields"]["message"].as_str().unwrap_or("").contains("ExitGame")
+        });
+        assert!(!has_exit_timer, "Pause menu must not auto-exit on ESC");
+
+        // 4. Title screen D2R logo animations are preserved when skip_intro_videos is ON
+        assert!(!map.contains_key("data/hd/global/video/logoanim.webm"));
+        assert!(!map.contains_key("data/hd/global/video/logoloop.webm"));
+        assert!(!map.contains_key("data/hd/local/video/logoanim.flac"));
+        assert!(map.contains_key("data/hd/global/video/blizzardlogos.webm"));
     }
 }

@@ -162,6 +162,7 @@ pub struct KqModSettings {
     pub mzmod_custom_font: bool,
     pub jcy_stash_9pages: bool,
     pub jcy_mini_buttons: bool,
+    pub jcy_mini_stash_button: bool,
     pub jcy_inventory_formulas: bool,
     pub jcy_merc_gear_table: bool,
     pub jcy_encyclopedia_panel: bool,
@@ -288,8 +289,9 @@ impl KqModSettings {
             monster_health_bar: MonsterHealthBarMode::MzMod,
             mzmod_hireables_panel: true,
             mzmod_custom_font: true,
-            jcy_stash_9pages: true,
+            jcy_stash_9pages: false,
             jcy_mini_buttons: true,
+            jcy_mini_stash_button: false,
             jcy_inventory_formulas: true,
             jcy_merc_gear_table: true,
             jcy_encyclopedia_panel: true,
@@ -321,6 +323,8 @@ impl KqModSettings {
         s.mzmod_dark_health_orb = true;
         s.jcy_persistent_res_bar = true;
         s.jcy_party_extra = true;
+        s.jcy_stash_9pages = true;
+        s.jcy_mini_stash_button = true;
         s
     }
 
@@ -351,6 +355,7 @@ impl KqModSettings {
         s.buff_shrines_exp_stamina = false;
         s.jcy_stash_9pages = false;
         s.jcy_mini_buttons = false;
+        s.jcy_mini_stash_button = false;
         s.jcy_inventory_formulas = false;
         s.jcy_merc_gear_table = false;
         s.jcy_encyclopedia_panel = false;
@@ -456,6 +461,7 @@ impl KqModSettings {
             mzmod_custom_font: false,
             jcy_stash_9pages: false,
             jcy_mini_buttons: false,
+            jcy_mini_stash_button: false,
             jcy_inventory_formulas: false,
             jcy_merc_gear_table: false,
             jcy_encyclopedia_panel: false,

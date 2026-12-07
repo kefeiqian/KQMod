@@ -110,6 +110,7 @@ export interface KqModSettings {
   mzmod_custom_font: boolean;
   jcy_stash_9pages: boolean;
   jcy_mini_buttons: boolean;
+  jcy_mini_stash_button: boolean;
   jcy_inventory_formulas: boolean;
   jcy_merc_gear_table: boolean;
   jcy_encyclopedia_panel: boolean;
@@ -959,16 +960,25 @@ export const FEATURE_CATALOG: FeatureMeta[] = [
     kind: "bool",
     key: "jcy_stash_9pages",
     category: "ui",
-    title: "储物箱 1~9 页一键直达标签",
-    desc: "在仓库界面增加一键跳页与存取快捷操作。",
+    title: "JCY 融合储物箱 & 共享 9 页直达（实验性，默认关闭）",
+    desc: "将 3.4 原生储物箱替换为 JCY 4 页签融合仓库（个人/共享/符文之语/融合仓库）；保持关闭则使用 3.4 原生对齐的储物箱与材料页签。",
     origin: "JCY",
+    badge: "覆盖原生仓库",
   },
   {
     kind: "bool",
     key: "jcy_mini_buttons",
     category: "ui",
-    title: "主界面快捷工具栏（仓库/方块/好友/设置/百科/编年史）",
-    desc: "屏幕右侧便捷按钮组，方块按钮已智能适配你选择的迷你方块模式。",
+    title: "主界面快捷工具栏（迷你方块/好友/设置/百科/编年史）",
+    desc: "屏幕右侧便捷按钮组，独立开关迷你方块，不再混入储物箱按钮。",
+    origin: "JCY",
+  },
+  {
+    kind: "bool",
+    key: "jcy_mini_stash_button",
+    category: "ui",
+    title: "快捷工具栏额外显示“远程看储物箱”按钮（默认关闭）",
+    desc: "仅在开启快捷工具栏时生效；默认关闭以避免与迷你方块混淆或误打开储物箱。",
     origin: "JCY",
   },
   {
