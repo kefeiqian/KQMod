@@ -1018,7 +1018,7 @@ export const FEATURE_CATALOG: FeatureMeta[] = [
     key: "jcy_weapon_swap_indicator",
     category: "ui",
     title: "正副手武器状态指示标（罗马数字 I/II，只读，左下角）",
-    desc: "左下角只读状态灯：按 W 切副手时显示 II、主手显示 I（不可点击，默认关闭）。",
+    desc: "左下角只读状态灯：按 W 切副手时显示 II、主手显示 I（不可点击，默认开启）。",
     origin: "JCY",
   },
   {
@@ -1026,7 +1026,7 @@ export const FEATURE_CATALOG: FeatureMeta[] = [
     key: "jcy_alt_show_items_indicator",
     category: "ui",
     title: "Alt 显物状态指示标（眼睛图标，只读，左下角）",
-    desc: "左下角只读状态灯：开启“切换显示物品”时亮起眼睛提醒（不可点击，默认关闭）。",
+    desc: "左下角只读状态灯：开启“切换显示物品”时亮起眼睛提醒（不可点击，默认开启）。",
     origin: "JCY",
   },
   {

@@ -971,49 +971,17 @@ fn build_ui_and_hud(
         }
     }
 
-    // 3. Mini Cube panel & cube grid sprite (match MzMod exact priority & standalone open helper)
+    // 3. Mini Cube panel & cube grid sprite
     match settings.mini_cube_mode {
         MiniCubeMode::MzModAutoBottomRight => {
-            stage_single_file(
-                &m_lay.join("horadriccubeminilayouthd.json"),
-                "data/global/ui/layouts/horadriccubeminilayouthd.json",
-                out,
-            )?;
-            // Standalone helper panel so clicking the HUD Mini Cube button opens ONLY the cube and auto-closes inventory
-            let open_helper = json!({
-                "type": "Panel",
-                "name": "KQModOpenMiniCube",
-                "fields": { "priority": 102 },
-                "children": [
-                    {
-                        "type": "TimerWidget",
-                        "name": "KQOpenMiniCube",
-                        "fields": {
-                            "time": 0.01,
-                            "message": "PanelManager:OpenPanel:HoradricCubeMiniLayout"
-                        }
-                    },
-                    {
-                        "type": "TimerWidget",
-                        "name": "KQCloseInventory",
-                        "fields": {
-                            "time": 0.04,
-                            "message": "PlayerInventoryPanelMessage:Close"
-                        }
-                    },
-                    {
-                        "type": "TimerWidget",
-                        "name": "KQUnloadOpenMiniCube",
-                        "fields": {
-                            "time": 0.06,
-                            "message": "PanelManager:UnloadPanel:KQModOpenMiniCube"
-                        }
-                    }
-                ]
-            });
+            // Persistent bottom-right cube: remove the close (X) button so it stays permanently open
+            let mut cube = read_jsonc_file(&m_lay.join("horadriccubeminilayouthd.json"))?;
+            if let Some(children) = cube.get_mut("children").and_then(|v| v.as_array_mut()) {
+                children.retain(|c| c.get("name").and_then(|x| x.as_str()) != Some("close"));
+            }
             out.insert(
-                "data/global/ui/layouts/kqmodopenminicubehd.json".to_string(),
-                to_pretty_bytes(&open_helper)?,
+                "data/global/ui/layouts/horadriccubeminilayouthd.json".to_string(),
+                to_pretty_bytes(&cube)?,
             );
             stage_dir_into(&sources.join("will/cube_sprite"), out)?;
         }
@@ -1070,7 +1038,10 @@ fn build_ui_and_hud(
     // 4. PlayerInventoryExpansionLayoutHD
     // Only use JCY's recessed-cube background when JcyLinkedInventory fills that left cube slot;
     // otherwise use vanilla PANEL\Inventory\Background (no empty cube hole!) and place the 6 formula icons cleanly left of the gold bar!
-    let need_inv = settings.mini_cube_mode != MiniCubeMode::Off || settings.jcy_inventory_formulas;
+    let need_inv = matches!(
+        settings.mini_cube_mode,
+        MiniCubeMode::WillRightManual | MiniCubeMode::JcyLinkedInventory
+    ) || settings.jcy_inventory_formulas;
     if need_inv {
         let use_jcy_recessed_bg =
             settings.jcy_inventory_formulas && settings.mini_cube_mode == MiniCubeMode::JcyLinkedInventory;
@@ -1081,7 +1052,7 @@ fn build_ui_and_hud(
             read_jsonc_file(&w_lay.join("playerinventoryexpansionlayouthd.json"))?
         };
         if let Some(children) = inv.get_mut("children").and_then(|v| v.as_array_mut()) {
-            // Strip any pre-existing cube buttons/timers so we attach only the selected mini_cube_mode cleanly
+            // Strip any pre-existing cube buttons/timers so we attach only what's needed
             children.retain(|c| {
                 let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("");
                 !matches!(
@@ -1095,18 +1066,8 @@ fn build_ui_and_hud(
             });
 
             match settings.mini_cube_mode {
-                MiniCubeMode::MzModAutoBottomRight => {
-                    children.push(json!({
-                        "type": "ButtonWidget",
-                        "name": "MzModMiniCubeInventoryButton",
-                        "fields": {
-                            "rect": { "x": 870, "y": 1310, "scale": 0.6 },
-                            "filename": "Items\\Misc\\Quest\\Horadric_Cube",
-                            "tooltipString": "@Mzz2blib",
-                            "sound": "cursor_select_hd",
-                            "onClickMessage": "PanelManager:OpenPanel:HoradricCubeMiniLayout"
-                        }
-                    }));
+                MiniCubeMode::MzModAutoBottomRight | MiniCubeMode::Off => {
+                    // Persistent bottom-right cube needs no inventory toggle button
                 }
                 MiniCubeMode::WillRightManual => {
                     children.push(json!({
@@ -1136,7 +1097,6 @@ fn build_ui_and_hud(
                         }
                     }
                 }
-                MiniCubeMode::Off => {}
             }
 
             // On vanilla inventory background, dock JCY's 6 formula icons cleanly in 1 compact row to the left of the gold bar
@@ -1269,13 +1229,18 @@ fn build_ui_and_hud(
     if settings.jcy_mini_buttons {
         let mut mb = read_jsonc_file(&j_lay.join("JcyMiniButtonshd.json"))?;
         if let Some(children) = mb.get_mut("children").and_then(|v| v.as_array_mut()) {
-            // Keep Mini Cube completely independent from Stash: only show Stash button when explicitly enabled
+            // Keep Mini Cube persistent without extra cube button in MzModAutoBottomRight mode; hide stash button unless enabled
             children.retain(|c| {
                 let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("");
                 if n == "stash" && !settings.jcy_mini_stash_button {
                     return false;
                 }
-                if n == "cube" && settings.mini_cube_mode == MiniCubeMode::Off {
+                if n == "cube"
+                    && matches!(
+                        settings.mini_cube_mode,
+                        MiniCubeMode::Off | MiniCubeMode::MzModAutoBottomRight
+                    )
+                {
                     return false;
                 }
                 if n == "knowledge" && !settings.jcy_encyclopedia_panel {
@@ -2012,31 +1977,23 @@ mod tests {
         assert_eq!(tip["fields"]["rect"]["y"], 1368);
         assert_eq!(tip["children"].as_array().unwrap().len(), 6);
 
-        // 2. Mini Cube matches MzMod persistent bottom-right + standalone helper closes inventory on click
+        // 2. Mini Cube is permanently docked bottom-right: no close (X) button, no inventory/HUD cube toggle button
         let cube: Value = serde_json::from_slice(&map["data/global/ui/layouts/horadriccubeminilayouthd.json"]).unwrap();
         assert_eq!(cube["fields"]["priority"], 10);
-        assert!(map.contains_key("data/global/ui/layouts/kqmodopenminicubehd.json"));
+        assert!(cube["children"].as_array().unwrap().iter().all(|c| c["name"] != "close"));
+        assert!(inv_children.iter().all(|c| c["name"] != "MzModMiniCubeInventoryButton"));
         let mb: Value = serde_json::from_slice(&map["data/global/ui/layouts/jcyminibuttonshd.json"]).unwrap();
         let mb_children = mb["children"].as_array().unwrap();
-        assert!(mb_children.iter().all(|c| c["name"] != "stash"));
-        assert_eq!(mb_children[0]["name"], "cube");
+        assert!(mb_children.iter().all(|c| c["name"] != "stash" && c["name"] != "cube"));
         assert_eq!(mb_children[0]["fields"]["rect"]["x"], 0.0);
-        assert_eq!(
-            mb_children[0]["fields"]["onClickMessage"],
-            "PanelManager:OpenPanel:KQModOpenMiniCube"
-        );
 
-        // 2b. Eye (Alt) and WeaponSwap (I/II) indicators are off by default; when enabled they dock bottom-left
-        assert!(!map.contains_key("data/global/ui/layouts/showitemspanelhd.json"));
-        assert!(!map.contains_key("data/global/ui/layouts/jcyweaponswaphd.json"));
-        let mut s_ind = s.clone();
-        s_ind.jcy_alt_show_items_indicator = true;
-        s_ind.jcy_weapon_swap_indicator = true;
-        let (map_ind, _) = build_file_map(&real_sources_root(), &s_ind).unwrap();
-        let alt: Value = serde_json::from_slice(&map_ind["data/global/ui/layouts/showitemspanelhd.json"]).unwrap();
+        // 2b. Eye (Alt) and WeaponSwap (I/II) indicators are ON by default and cleanly docked at bottom-left
+        let alt: Value = serde_json::from_slice(&map["data/global/ui/layouts/showitemspanelhd.json"]).unwrap();
         assert_eq!(alt["fields"]["anchor"]["x"], 0);
-        let ws: Value = serde_json::from_slice(&map_ind["data/global/ui/layouts/jcyweaponswaphd.json"]).unwrap();
+        assert_eq!(alt["fields"]["anchor"]["y"], 1);
+        let ws: Value = serde_json::from_slice(&map["data/global/ui/layouts/jcyweaponswaphd.json"]).unwrap();
         assert_eq!(ws["fields"]["anchor"]["x"], 0);
+        assert_eq!(ws["fields"]["anchor"]["y"], 1);
 
         // 3. ESC Pause Menu NEVER has an auto-exit TimerWidget
         let pause: Value = serde_json::from_slice(&map["data/global/ui/layouts/pauselayoutgardenhd.json"]).unwrap();
