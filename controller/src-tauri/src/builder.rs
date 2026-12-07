@@ -847,6 +847,133 @@ fn build_enemies(
     Ok(needs_vfx)
 }
 
+/// Build a 41x40 uncompressed RGBA8888 D2R SpA1 sprite for the bottom-left Alt Eye indicator,
+/// borrowing the authentic gothic bronze-gold beveled border from weapon_swap.sprite.
+fn build_eye_sprite_bytes(weapon_swap_sprite: &[u8], open: bool) -> Vec<u8> {
+    let w: usize = 41;
+    let h: usize = 40;
+    let src_total_w: usize = 82;
+    let has_ws = weapon_swap_sprite.len() >= 40 + src_total_w * h * 4;
+    let brighten: f64 = if open { 1.12 } else { 0.72 };
+
+    let mut buf = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let dst = (y * w + x) * 4;
+            if x < 5 || x >= w - 5 || y < 5 || y >= h - 5 {
+                if has_ws {
+                    let s = 40 + (y * src_total_w + x) * 4;
+                    buf[dst] = ((weapon_swap_sprite[s] as f64) * brighten).clamp(0.0, 255.0) as u8;
+                    buf[dst + 1] =
+                        ((weapon_swap_sprite[s + 1] as f64) * brighten).clamp(0.0, 255.0) as u8;
+                    buf[dst + 2] =
+                        ((weapon_swap_sprite[s + 2] as f64) * brighten).clamp(0.0, 255.0) as u8;
+                    buf[dst + 3] = 255;
+                } else {
+                    let g = if open { 155 } else { 95 };
+                    buf[dst] = g;
+                    buf[dst + 1] = (g as f64 * 0.8) as u8;
+                    buf[dst + 2] = (g as f64 * 0.4) as u8;
+                    buf[dst + 3] = 255;
+                }
+            } else if open {
+                buf[dst] = 18;
+                buf[dst + 1] = 16;
+                buf[dst + 2] = 14;
+                buf[dst + 3] = 255;
+            } else {
+                buf[dst] = 10;
+                buf[dst + 1] = 10;
+                buf[dst + 2] = 12;
+                buf[dst + 3] = 255;
+            }
+        }
+    }
+
+    let blend = |b: &mut [u8], x: isize, y: isize, r: f64, g: f64, bl: f64, a: f64| {
+        if x >= 0 && (x as usize) < w && y >= 0 && (y as usize) < h && a > 0.0 {
+            let off = (y as usize * w + x as usize) * 4;
+            let a = a.clamp(0.0, 1.0);
+            b[off] = (b[off] as f64 * (1.0 - a) + r * a) as u8;
+            b[off + 1] = (b[off + 1] as f64 * (1.0 - a) + g * a) as u8;
+            b[off + 2] = (b[off + 2] as f64 * (1.0 - a) + bl * a) as u8;
+            b[off + 3] = 255;
+        }
+    };
+
+    if open {
+        let (cx, cy, rx) = (20.0_f64, 20.0_f64, 12.0_f64);
+        for y in 5..(h - 5) {
+            for x in 5..(w - 5) {
+                let xf = x as f64;
+                let yf = y as f64;
+                let dx = (xf - cx) / rx;
+                if dx.abs() <= 1.05 {
+                    let arch = 6.8 * (1.0 - dx * dx).max(0.0);
+                    let top_y = cy - arch;
+                    let bot_y = cy + arch;
+                    if yf >= top_y && yf <= bot_y {
+                        let dc = (xf - cx).hypot(yf - cy);
+                        if dc < 2.2 {
+                            blend(&mut buf, x as isize, y as isize, 22.0, 16.0, 12.0, 0.95);
+                        } else if dc < 4.8 {
+                            blend(&mut buf, x as isize, y as isize, 232.0, 185.0, 86.0, 0.95);
+                        } else {
+                            blend(&mut buf, x as isize, y as isize, 185.0, 175.0, 155.0, 0.35);
+                        }
+                    }
+                    let d_out = (yf - top_y).abs().min((yf - bot_y).abs());
+                    if d_out < 1.65 {
+                        let a = ((1.65 - d_out) / 1.15).clamp(0.0, 1.0);
+                        blend(&mut buf, x as isize, y as isize, 240.0, 212.0, 150.0, a);
+                    }
+                }
+            }
+        }
+        blend(&mut buf, 19, 18, 255.0, 252.0, 235.0, 0.95);
+        blend(&mut buf, 20, 18, 255.0, 248.0, 220.0, 0.70);
+    } else {
+        let (cx, cy, rx) = (20.0_f64, 18.5_f64, 11.5_f64);
+        for y in 5..(h - 5) {
+            for x in 5..(w - 5) {
+                let xf = x as f64;
+                let yf = y as f64;
+                let dx = (xf - cx) / rx;
+                if dx.abs() <= 1.02 {
+                    let lid_y = cy + 5.2 * (1.0 - dx * dx);
+                    let d = (yf - lid_y).abs();
+                    if d < 1.75 {
+                        let a = ((1.75 - d) / 1.15).clamp(0.0, 1.0);
+                        blend(&mut buf, x as isize, y as isize, 165.0, 158.0, 148.0, a);
+                    }
+                }
+            }
+        }
+        for &(lx, dx_lash) in &[(13.5_f64, -0.55_f64), (20.0, 0.0), (26.5, 0.55)] {
+            let nd = (lx - cx) / rx;
+            let sy = cy + 5.2 * (1.0 - nd * nd) + 0.8;
+            for step in 0..5 {
+                let px = (lx + dx_lash * step as f64).round() as isize;
+                let py = (sy + step as f64 * 0.95).round() as isize;
+                blend(&mut buf, px, py, 145.0, 138.0, 128.0, 0.85 - step as f64 * 0.12);
+            }
+        }
+    }
+
+    // 40-byte SpA1 header + RGBA8888 pixels
+    let mut out = Vec::with_capacity(40 + buf.len());
+    out.extend_from_slice(b"SpA1");
+    out.extend_from_slice(&31u16.to_le_bytes());
+    out.extend_from_slice(&(w as u16).to_le_bytes());
+    out.extend_from_slice(&(w as u32).to_le_bytes());
+    out.extend_from_slice(&(h as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    out.extend_from_slice(&buf);
+    out
+}
+
 fn strip_health_ball_recolor(hud_val: &mut Value) {
     if let Some(children) = hud_val.get_mut("children").and_then(|v| v.as_array_mut()) {
         for child in children.iter_mut() {
@@ -974,10 +1101,23 @@ fn build_ui_and_hud(
     // 3. Mini Cube panel & cube grid sprite
     match settings.mini_cube_mode {
         MiniCubeMode::MzModAutoBottomRight => {
-            // Persistent bottom-right cube: remove the close (X) button so it stays permanently open
+            // Persistent bottom-right cube: remove close (X) button; optionally place Knowledge Scroll button right above Transmute
             let mut cube = read_jsonc_file(&m_lay.join("horadriccubeminilayouthd.json"))?;
             if let Some(children) = cube.get_mut("children").and_then(|v| v.as_array_mut()) {
                 children.retain(|c| c.get("name").and_then(|x| x.as_str()) != Some("close"));
+                if settings.jcy_encyclopedia_panel {
+                    children.push(json!({
+                        "type": "ButtonWidget",
+                        "name": "KQModKnowledgeButton",
+                        "fields": {
+                            "rect": { "x": -71.75, "y": 212, "scale": 0.9 },
+                            "filename": "panel\\HUD_02\\QuestLog",
+                            "hoveredFrame": 2,
+                            "tooltipString": "@JcyKnowledge",
+                            "onClickMessage": "PanelManager:TogglePanel:messagePanel"
+                        }
+                    }));
+                }
             }
             out.insert(
                 "data/global/ui/layouts/horadriccubeminilayouthd.json".to_string(),
@@ -986,7 +1126,22 @@ fn build_ui_and_hud(
             stage_dir_into(&sources.join("will/cube_sprite"), out)?;
         }
         MiniCubeMode::WillRightManual => {
-            let cube = read_jsonc_file(&w_lay.join("horadriccubeminilayouthd.json"))?;
+            let mut cube = read_jsonc_file(&w_lay.join("horadriccubeminilayouthd.json"))?;
+            if settings.jcy_encyclopedia_panel {
+                if let Some(children) = cube.get_mut("children").and_then(|v| v.as_array_mut()) {
+                    children.push(json!({
+                        "type": "ButtonWidget",
+                        "name": "KQModKnowledgeButton",
+                        "fields": {
+                            "rect": { "x": 112, "y": 454, "scale": 0.8 },
+                            "filename": "panel\\HUD_02\\QuestLog",
+                            "hoveredFrame": 2,
+                            "tooltipString": "@JcyKnowledge",
+                            "onClickMessage": "PanelManager:TogglePanel:messagePanel"
+                        }
+                    }));
+                }
+            }
             out.insert(
                 "data/global/ui/layouts/horadriccubeminilayouthd.json".to_string(),
                 to_pretty_bytes(&cube)?,
@@ -1099,7 +1254,7 @@ fn build_ui_and_hud(
                 }
             }
 
-            // On vanilla inventory background, dock JCY's 6 formula icons cleanly in 1 compact row to the left of the gold bar
+            // On vanilla inventory background, dock JCY's 6 formula icons cleanly in 1 compact row to the RIGHT of the gold bar
             if settings.jcy_inventory_formulas && !use_jcy_recessed_bg {
                 let jinv = read_jsonc_file(&j_lay.join("playerinventoryexpansionlayouthd.json"))?;
                 if let Some(j_children) = jinv.get("children").and_then(|v| v.as_array()) {
@@ -1109,14 +1264,14 @@ fn build_ui_and_hud(
                         .cloned()
                     {
                         if let Some(f) = tooltip.get_mut("fields").and_then(|v| v.as_object_mut()) {
-                            f.insert("rect".to_string(), json!({ "x": 86, "y": 1368 }));
+                            f.insert("rect".to_string(), json!({ "x": 758, "y": 1368 }));
                         }
                         if let Some(btns) = tooltip.get_mut("children").and_then(|v| v.as_array_mut()) {
                             for (idx, btn) in btns.iter_mut().enumerate() {
                                 if let Some(bf) = btn.get_mut("fields").and_then(|v| v.as_object_mut()) {
                                     bf.insert(
                                         "rect".to_string(),
-                                        json!({ "x": (idx as i64) * 54, "y": 0, "scale": 0.62 }),
+                                        json!({ "x": (idx as i64) * 53, "y": 0, "scale": 0.62 }),
                                     );
                                 }
                             }
@@ -1292,6 +1447,49 @@ fn build_ui_and_hud(
     }
 
     if settings.jcy_alt_show_items_indicator {
+        // Generate matching gothic-gold framed open-eye & closed-eye sprites from weapon_swap border
+        let ws_bytes = fs::read(
+            sources.join("jcy/ui_sprites/data/hd/global/ui/jcy/swap/weapon_swap.sprite"),
+        )
+        .unwrap_or_default();
+        let eye_open = build_eye_sprite_bytes(&ws_bytes, true);
+        let eye_closed = build_eye_sprite_bytes(&ws_bytes, false);
+        for suffix in ["sprite", "lowend.sprite"] {
+            out.insert(
+                format!("data/hd/global/ui/jcy/swap/kqmod_eye_open.{}", suffix),
+                eye_open.clone(),
+            );
+            out.insert(
+                format!("data/hd/global/ui/jcy/swap/kqmod_eye_closed.{}", suffix),
+                eye_closed.clone(),
+            );
+        }
+
+        // Persistent base layer (priority -15): shows CLOSED eye whenever ShowItemsPanel is hidden
+        let eye_base = json!({
+            "type": "TooltipsPanel",
+            "name": "KQModAltEyeBase",
+            "fields": {
+                "priority": -15,
+                "anchor": { "x": 0, "y": 1 }
+            },
+            "children": [
+                {
+                    "type": "ImageWidget",
+                    "name": "KQModAltEyeClosed",
+                    "fields": {
+                        "rect": { "x": 16, "y": -64, "scale": 1.4 },
+                        "filename": "jcy\\swap\\kqmod_eye_closed"
+                    }
+                }
+            ]
+        });
+        out.insert(
+            "data/global/ui/layouts/kqmodalteyebasehd.json".to_string(),
+            to_pretty_bytes(&eye_base)?,
+        );
+
+        // Active ShowItemsPanel layer (priority -10 > -15): draws opaque OPEN eye right on top when Alt Show Items is ON
         let mut alt = read_jsonc_file(&j_lay.join("showitemspanelhd.json"))?;
         if let Some(f) = alt.get_mut("fields").and_then(|v| v.as_object_mut()) {
             f.insert("anchor".to_string(), json!({ "x": 0, "y": 1 }));
@@ -1300,6 +1498,7 @@ fn build_ui_and_hud(
             for c in children.iter_mut() {
                 if let Some(f) = c.get_mut("fields").and_then(|v| v.as_object_mut()) {
                     f.insert("rect".to_string(), json!({ "x": 16, "y": -64, "scale": 1.4 }));
+                    f.insert("filename".to_string(), json!("jcy\\swap\\kqmod_eye_open"));
                 }
             }
         }
@@ -1352,6 +1551,16 @@ fn build_ui_and_hud(
                     _ => true,
                 }
             });
+            if settings.jcy_alt_show_items_indicator {
+                children.push(json!({
+                    "type": "TimerWidget",
+                    "name": "OpenKQModAltEyeBase",
+                    "fields": {
+                        "time": 0.0065,
+                        "message": "PanelManager:OpenPanel:KQModAltEyeBase"
+                    }
+                }));
+            }
         }
         out.insert("data/global/ui/layouts/hudwarningshd.json".to_string(), to_pretty_bytes(&hw)?);
     }
@@ -1967,27 +2176,35 @@ mod tests {
         assert!(!map.contains_key("data/global/ui/layouts/bankexpansionlayouthd.json"));
 
         // 1b. In MzModAutoBottomRight mode, inventory uses clean vanilla background (no empty cube hole!)
-        //     with JCY's 6 formula buttons neatly docked in 1 row left of the gold bar
+        //     with JCY's 6 formula buttons neatly docked in 1 row to the RIGHT of the gold bar
         let inv: Value = serde_json::from_slice(&map["data/global/ui/layouts/playerinventoryexpansionlayouthd.json"]).unwrap();
         let inv_children = inv["children"].as_array().unwrap();
         let bg = inv_children.iter().find(|c| c["name"] == "background").unwrap();
         assert_eq!(bg["fields"]["filename"], "PANEL\\Inventory\\Background");
         let tip = inv_children.iter().find(|c| c["name"] == "tooltip").unwrap();
-        assert_eq!(tip["fields"]["rect"]["x"], 86);
+        assert_eq!(tip["fields"]["rect"]["x"], 758);
         assert_eq!(tip["fields"]["rect"]["y"], 1368);
         assert_eq!(tip["children"].as_array().unwrap().len(), 6);
 
-        // 2. Mini Cube is permanently docked bottom-right: no close (X) button, no inventory/HUD cube toggle button
+        // 2. Mini Cube is permanently docked bottom-right: no close (X) button, no floating 4-button bar,
+        //    and Knowledge Scroll button sits right above the Transmute button
         let cube: Value = serde_json::from_slice(&map["data/global/ui/layouts/horadriccubeminilayouthd.json"]).unwrap();
         assert_eq!(cube["fields"]["priority"], 10);
-        assert!(cube["children"].as_array().unwrap().iter().all(|c| c["name"] != "close"));
+        let cube_children = cube["children"].as_array().unwrap();
+        assert!(cube_children.iter().all(|c| c["name"] != "close"));
+        let know = cube_children.iter().find(|c| c["name"] == "KQModKnowledgeButton").unwrap();
+        assert_eq!(know["fields"]["onClickMessage"], "PanelManager:TogglePanel:messagePanel");
         assert!(inv_children.iter().all(|c| c["name"] != "MzModMiniCubeInventoryButton"));
-        let mb: Value = serde_json::from_slice(&map["data/global/ui/layouts/jcyminibuttonshd.json"]).unwrap();
-        let mb_children = mb["children"].as_array().unwrap();
-        assert!(mb_children.iter().all(|c| c["name"] != "stash" && c["name"] != "cube"));
-        assert_eq!(mb_children[0]["fields"]["rect"]["x"], 0.0);
+        assert!(!map.contains_key("data/global/ui/layouts/jcyminibuttonshd.json"));
 
-        // 2b. Eye (Alt) and WeaponSwap (I/II) indicators are ON by default and cleanly docked at bottom-left
+        // 2b. Bottom-left Eye (closed base + open overlay sprites) & WeaponSwap (I/II) are ON by default
+        assert!(map.contains_key("data/global/ui/layouts/kqmodalteyebasehd.json"));
+        let eye_open = &map["data/hd/global/ui/jcy/swap/kqmod_eye_open.sprite"];
+        let eye_closed = &map["data/hd/global/ui/jcy/swap/kqmod_eye_closed.sprite"];
+        assert_eq!(&eye_open[0..4], b"SpA1");
+        assert_eq!(eye_open.len(), 40 + 41 * 40 * 4);
+        assert_eq!(&eye_closed[0..4], b"SpA1");
+        assert_eq!(eye_closed.len(), 40 + 41 * 40 * 4);
         let alt: Value = serde_json::from_slice(&map["data/global/ui/layouts/showitemspanelhd.json"]).unwrap();
         assert_eq!(alt["fields"]["anchor"]["x"], 0);
         assert_eq!(alt["fields"]["anchor"]["y"], 1);

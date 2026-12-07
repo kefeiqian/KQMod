@@ -290,7 +290,7 @@ impl KqModSettings {
             mzmod_hireables_panel: true,
             mzmod_custom_font: true,
             jcy_stash_9pages: false,
-            jcy_mini_buttons: true,
+            jcy_mini_buttons: false,
             jcy_mini_stash_button: false,
             jcy_inventory_formulas: true,
             jcy_merc_gear_table: true,
@@ -324,6 +324,7 @@ impl KqModSettings {
         s.jcy_persistent_res_bar = true;
         s.jcy_party_extra = true;
         s.jcy_stash_9pages = true;
+        s.jcy_mini_buttons = true;
         s.jcy_mini_stash_button = true;
         s.jcy_weapon_swap_indicator = true;
         s.jcy_alt_show_items_indicator = true;
@@ -515,6 +516,7 @@ impl KqModSettings {
             || self.jcy_persistent_res_bar
             || self.jcy_party_extra
             || self.jcy_weapon_swap_indicator
+            || self.jcy_alt_show_items_indicator
             || self.mini_cube_mode == MiniCubeMode::JcyLinkedInventory
     }
 }
