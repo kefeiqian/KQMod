@@ -1,0 +1,24 @@
+# Generated D2R mod output & local runtime state
+/KQMod.mpq/
+/kqmod-settings.json
+/*.exe
+
+# Staged third-party / game assets (re-generate locally via `python scripts/stage_sources.py`)
+/sources/
+
+# Frontend build & dependencies
+/controller/node_modules/
+/controller/dist/
+
+# Rust / Tauri build artifacts & local cargo mirror config
+/controller/src-tauri/target/
+/controller/src-tauri/gen/
+/controller/src-tauri/.cargo/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/
