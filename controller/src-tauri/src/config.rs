@@ -296,8 +296,8 @@ impl KqModSettings {
             jcy_merc_gear_table: true,
             jcy_encyclopedia_panel: true,
             jcy_persistent_res_bar: false,
-            jcy_weapon_swap_indicator: true,
-            jcy_alt_show_items_indicator: true,
+            jcy_weapon_swap_indicator: false,
+            jcy_alt_show_items_indicator: false,
             jcy_party_extra: false,
             jcy_quick_remake_difficulty: true,
             jcy_skip_intro_videos: true,
@@ -325,6 +325,8 @@ impl KqModSettings {
         s.jcy_party_extra = true;
         s.jcy_stash_9pages = true;
         s.jcy_mini_stash_button = true;
+        s.jcy_weapon_swap_indicator = true;
+        s.jcy_alt_show_items_indicator = true;
         s
     }
 
