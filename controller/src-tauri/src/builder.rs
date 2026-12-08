@@ -976,7 +976,115 @@ fn replace_porory_with_mzmod_guides(val: &mut Value, guide_template: &[Value]) -
     true
 }
 
-fn stage_dir_replacing_porory(
+/// Unify any JCY preset/roomtile custom VFX (`porory/beacon/`, `fx_horadric_light_WP`, `fx_horadric_light_Exit`,
+/// `light_thin`, or MzMod's 6 `FX_light_beams_missiles` 3D crosses) into MzMod's clean `fx_horadric_light.particles` style.
+fn unify_vfx_to_mzmod_horadric(val: &mut Value, guide_template: &[Value]) -> bool {
+    let horadric_path = "data/hd/vfx/particles/overlays/object/horadric_light/fx_horadric_light.particles";
+    let mut changed = replace_porory_with_mzmod_guides(val, guide_template);
+
+    let is_legacy_directional_vfx = |p: &str| -> bool {
+        let low = p.to_ascii_lowercase();
+        low.contains("fx_horadric_light_wp.particles")
+            || low.contains("fx_horadric_light_exit.particles")
+            || low.contains("light_thin.particles")
+    };
+    let is_missile_beam_cross = |p: &str| -> bool {
+        p.to_ascii_lowercase()
+            .contains("fx_light_beams_missiles.particles")
+    };
+
+    if let Some(ents) = val.get_mut("entities").and_then(|v| v.as_array_mut()) {
+        // 1. Replace MzMod's 6 roomtile FX_light_beams_missiles 3D crosses with the clean 28-ray horadric starlight template
+        let had_beam_cross = ents.iter().any(|e| {
+            e.get("components")
+                .and_then(|c| c.as_array())
+                .map(|cs| {
+                    cs.iter().any(|c| {
+                        c.get("type").and_then(|t| t.as_str()) == Some("VfxDefinitionComponent")
+                            && c.get("filename")
+                                .and_then(|f| f.as_str())
+                                .map(is_missile_beam_cross)
+                                .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false)
+        });
+        if had_beam_cross {
+            ents.retain(|e| {
+                !e.get("components")
+                    .and_then(|c| c.as_array())
+                    .map(|cs| {
+                        cs.iter().any(|c| {
+                            c.get("type").and_then(|t| t.as_str()) == Some("VfxDefinitionComponent")
+                                && c.get("filename")
+                                    .and_then(|f| f.as_str())
+                                    .map(is_missile_beam_cross)
+                                    .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false)
+            });
+            for (i, tmpl) in guide_template.iter().enumerate() {
+                let mut cloned = tmpl.clone();
+                if let Some(obj) = cloned.as_object_mut() {
+                    obj.insert("name".to_string(), json!(format!("kqmod_unified_guide_{}", i)));
+                    obj.insert("id".to_string(), json!(3_482_200_000u64 + i as u64));
+                }
+                ents.push(cloned);
+            }
+            changed = true;
+        }
+
+        // 2. Swap JCY's directional pointer particles (WP / Exit / light_thin) in-place to vanilla horadric_light
+        for e in ents.iter_mut() {
+            if let Some(comps) = e.get_mut("components").and_then(|v| v.as_array_mut()) {
+                for c in comps.iter_mut() {
+                    if c.get("type").and_then(|t| t.as_str()) == Some("VfxDefinitionComponent") {
+                        let should_swap = c
+                            .get("filename")
+                            .and_then(|f| f.as_str())
+                            .map(is_legacy_directional_vfx)
+                            .unwrap_or(false);
+                        if should_swap {
+                            if let Some(obj) = c.as_object_mut() {
+                                obj.insert("filename".to_string(), json!(horadric_path));
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if changed {
+        if let Some(deps_p) = val
+            .get_mut("dependencies")
+            .and_then(|d| d.get_mut("particles"))
+            .and_then(|p| p.as_array_mut())
+        {
+            deps_p.retain(|item| {
+                item.get("path")
+                    .and_then(|s| s.as_str())
+                    .map(|s| !is_legacy_directional_vfx(s) && !is_missile_beam_cross(s))
+                    .unwrap_or(true)
+            });
+            let has_it = deps_p.iter().any(|item| {
+                item.get("path")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.eq_ignore_ascii_case(horadric_path))
+                    .unwrap_or(false)
+            });
+            if !has_it {
+                deps_p.push(json!({ "path": horadric_path }));
+            }
+        }
+    }
+
+    changed
+}
+
+fn stage_dir_unified_mzmod_vfx(
     base_dir: &Path,
     guide_template: &[Value],
     out: &mut BTreeMap<String, Vec<u8>>,
@@ -986,9 +1094,15 @@ fn stage_dir_replacing_porory(
     for (rel, bytes) in temp {
         if rel.ends_with(".json") {
             if let Ok(raw) = std::str::from_utf8(&bytes) {
-                if raw.to_ascii_lowercase().contains("porory/beacon/") {
+                let low = raw.to_ascii_lowercase();
+                if low.contains("porory/beacon/")
+                    || low.contains("fx_horadric_light_wp.particles")
+                    || low.contains("fx_horadric_light_exit.particles")
+                    || low.contains("light_thin.particles")
+                    || low.contains("fx_light_beams_missiles.particles")
+                {
                     if let Ok(mut val) = parse_jsonc(raw) {
-                        if replace_porory_with_mzmod_guides(&mut val, guide_template) {
+                        if unify_vfx_to_mzmod_horadric(&mut val, guide_template) {
                             out.insert(rel, to_pretty_bytes(&val)?);
                             continue;
                         }
@@ -2004,12 +2118,12 @@ pub fn build_file_map(
             stage_dir_into(&sources_dir.join("will/roomtiles"), &mut out)?;
         }
         EntrancesMode::MzMod54 => {
-            stage_dir_into(&sources_dir.join("mzmod/roomtiles"), &mut out)?;
+            stage_dir_unified_mzmod_vfx(&sources_dir.join("mzmod/roomtiles"), &mzmod_guides, &mut out)?;
         }
         EntrancesMode::MergedFull => {
-            // Convert JCY up-stairs Porory contour rings to MzMod's clean Horadric starlight guides, then layer MzMod's 47 down-stairs guides
-            stage_dir_replacing_porory(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut out)?;
-            stage_dir_into(&sources_dir.join("mzmod/roomtiles"), &mut out)?;
+            // Unify all JCY & MzMod entrance guides to MzMod's clean Horadric starlight style
+            stage_dir_unified_mzmod_vfx(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut out)?;
+            stage_dir_unified_mzmod_vfx(&sources_dir.join("mzmod/roomtiles"), &mzmod_guides, &mut out)?;
             needs_jcy_vfx = true;
         }
     }
@@ -2018,7 +2132,7 @@ pub fn build_file_map(
     } else if settings.highlight_upstairs_entrances && settings.entrances_mode != EntrancesMode::Off {
         // Ensure all up-stairs roomtiles are included with MzMod starlight guides if explicitly turned ON
         let mut up_map = BTreeMap::new();
-        stage_dir_replacing_porory(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut up_map)?;
+        stage_dir_unified_mzmod_vfx(&sources_dir.join("jcy/roomtiles_extra"), &mzmod_guides, &mut up_map)?;
         for (rel, bytes) in up_map {
             if is_upstairs_roomtile(&rel) {
                 out.entry(rel).or_insert(bytes);
@@ -2054,12 +2168,22 @@ pub fn build_file_map(
         (settings.jcy_preset_act5, "expansion"),
     ] {
         if enabled {
-            stage_dir_replacing_porory(
+            let mut preset_map = BTreeMap::new();
+            stage_dir_unified_mzmod_vfx(
                 &sources_dir.join(format!("jcy/preset_{}", act)),
                 &mzmod_guides,
-                &mut out,
+                &mut preset_map,
             )?;
-            needs_jcy_vfx = true;
+            // Avoid double-stacking Worldstone Keep down-stairs beacons when MzMod's act_5_baal_temple_down_l/r is already active
+            if act == "expansion" && settings.entrances_mode != EntrancesMode::Off {
+                preset_map.retain(|rel, _| {
+                    let name = rel.rsplit('/').next().unwrap_or(rel);
+                    !(name.starts_with("baal") && name.contains("down"))
+                });
+            }
+            for (rel, bytes) in preset_map {
+                out.insert(rel, bytes);
+            }
         }
     }
     if settings.jcy_cain_aura {
@@ -2478,6 +2602,23 @@ mod tests {
         let border_p = std::str::from_utf8(&map["data/hd/env/preset/act1/outdoors/bord1o.json"]).unwrap();
         assert!(!border_p.contains("porory"));
         assert!(border_p.contains("fx_horadric_light.particles"));
+        // Redundant Baal downstairs preset beacons are deduplicated when MzMod roomtiles are active
+        assert!(!map.contains_key("data/hd/env/preset/expansion/baallair/baaledown01.json"));
+        assert!(map.contains_key("data/hd/roomtiles/act_5_baal_temple_down_l.json"));
+        // Graveyard crypt floor hatch was unified from FX_light_beams_missiles cross -> 28-ray MzMod horadric starlight
+        let crypt1 = std::str::from_utf8(&map["data/hd/roomtiles/act_1_graveyard_to_crypt_1.json"]).unwrap();
+        assert!(crypt1.contains("kqmod_unified_guide_0"));
+        assert!(crypt1.contains("fx_horadric_light.particles"));
+        assert!(!crypt1.contains("FX_light_beams_missiles"));
+        // All JCY preset & MzMod roomtile guide VFX are 100% unified to MzMod's clean fx_horadric_light.particles
+        for (rel, bytes) in &map {
+            if rel.starts_with("data/hd/roomtiles/") || rel.starts_with("data/hd/env/preset/") {
+                let low = std::str::from_utf8(bytes).unwrap().to_ascii_lowercase();
+                assert!(!low.contains("fx_horadric_light_wp.particles"), "legacy WP particle left in {}", rel);
+                assert!(!low.contains("light_thin.particles"), "legacy light_thin left in {}", rel);
+                assert!(!low.contains("fx_light_beams_missiles.particles"), "mismatched beam left in {}", rel);
+            }
+        }
         let shrine_ov = std::str::from_utf8(&map["data/hd/overlays/common/shrine_experience.json"]).unwrap();
         assert!(!shrine_ov.contains("porory"));
         assert!(shrine_ov.contains("fx_horadric_light.particles"));
