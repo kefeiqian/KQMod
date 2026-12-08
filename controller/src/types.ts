@@ -898,8 +898,8 @@ export const FEATURE_CATALOG: FeatureMeta[] = [
     kind: "bool",
     key: "buff_shrines_exp_stamina",
     category: "buffs",
-    title: "通用：经验祭坛 & 耐力祭坛状态高亮",
-    desc: "头顶清晰区分经验祭坛状态，防止被诅咒顶掉没发现。",
+    title: "通用：经验祭坛高亮提示",
+    desc: "高亮经验祭坛（含光柱与护盾圈），方便一眼识别；保持耐力祭坛完全原版（无音效与特效改动）。",
     origin: "JCY",
   },
 

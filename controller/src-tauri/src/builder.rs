@@ -850,14 +850,16 @@ fn build_buff_overlays(
             .into_iter()
             .take(1)
             .collect::<Vec<_>>();
-        for rel in ["common/shrine_experience.json", "common/shrine_stamina.json"] {
-            let fp = ov_root.join(rel);
-            if fp.exists() {
-                let mut val = read_jsonc_file(&fp)?;
-                replace_porory_with_mzmod_guides(&mut val, &single_pillar);
-                out.insert(format!("data/hd/overlays/{}", rel), to_pretty_bytes(&val)?);
-                copied_any = true;
-            }
+        // Only highlight Experience Shrine (leave Stamina Shrine completely vanilla with no SFX/VFX changes)
+        let fp = ov_root.join("common/shrine_experience.json");
+        if fp.exists() {
+            let mut val = read_jsonc_file(&fp)?;
+            replace_porory_with_mzmod_guides(&mut val, &single_pillar);
+            out.insert(
+                "data/hd/overlays/common/shrine_experience.json".to_string(),
+                to_pretty_bytes(&val)?,
+            );
+            copied_any = true;
         }
     }
 
@@ -2479,6 +2481,7 @@ mod tests {
         let shrine_ov = std::str::from_utf8(&map["data/hd/overlays/common/shrine_experience.json"]).unwrap();
         assert!(!shrine_ov.contains("porory"));
         assert!(shrine_ov.contains("fx_horadric_light.particles"));
+        assert!(!map.contains_key("data/hd/overlays/common/shrine_stamina.json"));
 
         // When highlight_upstairs_entrances is turned ON, up-stairs use MzMod's clean Horadric starlight guides
         let mut s_up = s.clone();
