@@ -687,8 +687,8 @@ export const FEATURE_CATALOG: FeatureMeta[] = [
     kind: "bool",
     key: "jcy_cain_aura",
     category: "guides",
-    title: "城镇迪卡·凯恩脚下狂热光环（默认关闭）",
-    desc: "默认还原原版无光环外观；开启后在凯恩脚下显示狂热光环以便快速定位。",
+    title: "城镇迪卡·凯恩脚下狂热光环",
+    desc: "回城找凯恩免费鉴定时一眼锁定位置。",
     origin: "JCY",
   },
 
