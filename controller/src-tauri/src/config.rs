@@ -252,7 +252,7 @@ impl KqModSettings {
             jcy_preset_act3: true,
             jcy_preset_act4: true,
             jcy_preset_act5: true,
-            jcy_cain_aura: true,
+            jcy_cain_aura: false,
 
             // 5. Env & Monsters
             will_player_light: true,
@@ -332,6 +332,7 @@ impl KqModSettings {
         s.jcy_alt_show_items_indicator = true;
         s.entrances_mode = EntrancesMode::MergedFull;
         s.highlight_upstairs_entrances = true;
+        s.jcy_cain_aura = true;
         s
     }
 

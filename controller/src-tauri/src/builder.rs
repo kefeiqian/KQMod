@@ -2623,6 +2623,7 @@ mod tests {
         assert!(!shrine_ov.contains("porory"));
         assert!(shrine_ov.contains("fx_horadric_light.particles"));
         assert!(!map.contains_key("data/hd/overlays/common/shrine_stamina.json"));
+        assert!(!map.contains_key("data/hd/character/npc/cain1.json"));
 
         // When highlight_upstairs_entrances is turned ON, up-stairs use MzMod's clean Horadric starlight guides
         let mut s_up = s.clone();
