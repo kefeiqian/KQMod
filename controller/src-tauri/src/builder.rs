@@ -2174,6 +2174,10 @@ pub fn build_file_map(
                 &mzmod_guides,
                 &mut preset_map,
             )?;
+            // Avoid double-stacking Canyon of the Magi WP 7-tomb compass when MzMod's waypoint_desert_valley is active
+            if act == "act2" && settings.waypoints_mode == WaypointsMode::MzMod15 {
+                preset_map.retain(|rel, _| !rel.ends_with("/kingwarp.json"));
+            }
             // Avoid double-stacking Worldstone Keep down-stairs beacons when MzMod's act_5_baal_temple_down_l/r is already active
             if act == "expansion" && settings.entrances_mode != EntrancesMode::Off {
                 preset_map.retain(|rel, _| {
@@ -2602,6 +2606,9 @@ mod tests {
         let border_p = std::str::from_utf8(&map["data/hd/env/preset/act1/outdoors/bord1o.json"]).unwrap();
         assert!(!border_p.contains("porory"));
         assert!(border_p.contains("fx_horadric_light.particles"));
+        // Redundant Canyon of the Magi WP compass (kingwarp) is deduplicated when MzMod's waypoint_desert_valley is active
+        assert!(!map.contains_key("data/hd/env/preset/act2/outdoors/kingwarp.json"));
+        assert!(map.contains_key("data/hd/objects/waypoint_portals/waypoint_desert_valley.json"));
         // Redundant Baal downstairs preset beacons are deduplicated when MzMod roomtiles are active
         assert!(!map.contains_key("data/hd/env/preset/expansion/baallair/baaledown01.json"));
         assert!(map.contains_key("data/hd/roomtiles/act_5_baal_temple_down_l.json"));
